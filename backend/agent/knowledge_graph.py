@@ -173,6 +173,34 @@ class KnowledgeGraph:
                 facts.append(f"{fname} is rich in {aname.lower()} ({round(ratio * 100)}% of reference).")
         return boost, facts
 
+    def food_profile(self, food_id: str) -> dict:
+        """A food's amino-acid profile vs the FAO reference, its limit, its partners and the papers on it."""
+        found = self.q("MATCH (f:Food {id: $f}) RETURN f.name, f.category", {"f": food_id})
+        if not found:
+            raise ValueError(f"Unknown food id {food_id}")
+        name, category = found[0]
+        supplies = {
+            code: round(r, 2)
+            for code, r in self.q("MATCH (:Food {id: $f})-[s:SUPPLIES]->(a:AminoAcid) RETURN a.code, s.ratio", {"f": food_id})
+        }
+        limit = self.q("MATCH (:Food {id: $f})-[l:LIMITED_IN]->(a:AminoAcid) RETURN a.name, l.ratio", {"f": food_id})
+        partners = self.q(
+            "MATCH (:Food {id: $f})-[r:COMPLEMENTS]->(g:Food) RETURN g.id, g.name, r.amino ORDER BY g.name", {"f": food_id}
+        )
+        papers = self.q(
+            "MATCH (:Food {id: $f})<-[:MENTIONS_FOOD]-(:Chunk)-[:IN_PAPER]->(p:Paper) RETURN DISTINCT p.title, p.citation",
+            {"f": food_id},
+        )
+        return {
+            "id": food_id,
+            "name": name,
+            "category": category,
+            "amino_acid_vs_reference": supplies,
+            "limiting": {"amino_acid": limit[0][0], "ratio": round(limit[0][1], 2)} if limit else None,
+            "complemented_by": [{"id": gid, "name": gname} for gid, gname, _ in partners],
+            "papers": [{"title": t, "citation": c} for t, c in papers],
+        }
+
     def stats(self) -> dict[str, int]:
         out = {}
         for label in ["Food", "AminoAcid", "Paper", "Chunk"]:

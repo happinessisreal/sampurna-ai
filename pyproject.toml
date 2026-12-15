@@ -20,6 +20,7 @@ dependencies = [
     "kuzu>=0.11.3",
     "sqlite-vec>=0.1.9",
     "duckdb>=2.0.1",
+    "pydantic-ai-slim[openai]>=2.81.0",
 ]
 
 [dependency-groups]

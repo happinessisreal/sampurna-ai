@@ -197,6 +197,18 @@ def papers(q: str | None = None, top_k: int = 4) -> dict[str, Any]:
     return {"papers": list_all_papers()}
 
 
+class AdvisorIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/api/advisor")
+def advisor(body: AdvisorIn) -> dict[str, Any]:
+    """Pydantic AI protein-advisor agent that calls Sampurna's planning, price and knowledge-graph tools."""
+    from backend.agent.advisor_agent import ask_advisor
+
+    return ask_advisor(body.question)
+
+
 @app.get("/api/knowledge-graph")
 def knowledge_graph(q: str | None = None) -> dict[str, Any]:
     """Kùzu knowledge-graph size, plus the foods/amino acids and facts it finds for a question."""

@@ -151,6 +151,16 @@ def get_mcp_manifest() -> dict:
             "command": "uv run python -m backend.mcp_prices",
             "tools": ["list_food_prices", "price_freshness", "crowd_prices", "report_price"],
         },
+        {
+            "name": "sampurna-clients-mcp",
+            "command": "uv run python -m backend.mcp_clients",
+            "tools": ["list_clients", "get_client", "create_client", "update_client_notes", "client_protein_need"],
+        },
+        {
+            "name": "sampurna-knowledge-mcp",
+            "command": "uv run python -m backend.mcp_knowledge",
+            "tools": ["food_profile", "best_partners", "knowledge_graph_stats", "list_papers", "warehouse_analytics"],
+        },
     ]
     return {
         "servers": servers,

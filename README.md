@@ -78,7 +78,7 @@ sampurna-ai/
 ├── assets/
 │   └── logo.svg                 # Vector brand banner for documentation
 ├── backend/
-│   ├── agent/                   # 4-Agent R&D Copilot, LLM client, Graph RAG: Kùzu knowledge graph + sqlite-vec vectors + contextual chunks
+│   ├── agent/                   # 4-Agent R&D Copilot, Pydantic AI protein advisor (/api/advisor), LLM client, Graph RAG: Kùzu knowledge graph + sqlite-vec vectors + contextual chunks
 │   ├── core/                    # Deterministic SciPy HiGHS LP, scoring, chemistry, economics & report
 │   ├── main.py                  # Single-origin FastAPI server (/api/* + SPA static hosting)
 │   ├── mcp_server.py            # MCP server: 6 formulation tools (incl. Graph RAG)
@@ -135,6 +135,8 @@ uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000
 uv run python -m backend.mcp_server      # formulation tools
 uv run python -m backend.mcp_nutrition   # meal-plan tools
 uv run python -m backend.mcp_prices      # price tools
+uv run python -m backend.mcp_clients     # nutritionist client tools
+uv run python -m backend.mcp_knowledge   # knowledge graph + analytics tools
 
 # Refresh food prices from TCB's daily list (headless Chromium + Tesseract Bangla OCR)
 uv run python scripts/scrape_tcb_prices.py --tessdata /path/to/tessdata   # add --apply to write them

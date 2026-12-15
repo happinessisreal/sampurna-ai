@@ -25,7 +25,15 @@ PLAN_SHARE = 0.6  # share of daily protein the planned meals cover
 Kind = Literal["adult", "teen", "child", "older", "pregnant"]
 
 
-def person_need(kind: Kind, weight_kg: float | None = None) -> float:
+TRIMESTER_EXTRA = {"pregnancy_t1": 1, "pregnancy_t2": 10, "pregnancy_t3": 31}
+
+
+def person_need(kind: Kind, weight_kg: float | None = None, condition: str = "none") -> int:
+    """Daily protein (g), the same rule as memberNeed() in the web planner."""
+    if condition == "kidney":
+        return round((weight_kg or 55) * 0.6)
+    if condition in TRIMESTER_EXTRA:
+        return round((weight_kg * 0.8 if weight_kg else 50) + TRIMESTER_EXTRA[condition])
     return round(weight_kg * G_PER_KG[kind]) if weight_kg else DEFAULT_NEED_G[kind]
 
 

@@ -135,3 +135,29 @@ def test_tcb_scraper_parsing():
     found, report = mod.match(lines, {"red_lentil": 105.0, "chickpea": 105.0})
     assert found == {"red_lentil": 95.0, "chickpea": 115.0}
     assert report["mung_bean"]["accepted"] is False
+
+
+def test_clients_and_knowledge_mcp_tools():
+    from backend.mcp_clients import client_protein_need, create_client, get_client, list_clients, update_client_notes
+    from backend.mcp_knowledge import best_partners, food_profile, knowledge_graph_stats, list_papers
+
+    c = create_client("Rina", condition="pregnancy_t3", notes="first visit")
+    assert any(x["id"] == c["id"] for x in list_clients())
+    update_client_notes(c["id"], "second visit")
+    assert get_client(c["id"])["notes"] == "second visit"
+    need = client_protein_need(c["id"])
+    assert need["people"][0]["protein_g_per_day"] == 50 + 31  # no weight: 50 g + third-trimester extra
+    prof = food_profile("white_rice")
+    assert prof["limiting"]["amino_acid"] == "Lysine" and prof["complemented_by"]
+    assert best_partners("white_rice")[0]["ratio_vs_reference"] >= 1.2
+    assert knowledge_graph_stats()["Food"] >= 10 and list_papers()
+
+
+def test_advisor_agent_fallback(monkeypatch):
+    for k in ("OPENCODE_API_KEY", "NEBIUS_API_KEY", "AZURE_FOUNDRY_API_KEY", "GEMINI_API_KEY", "AZURE_OPENAI_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    r = client.post("/api/advisor", json={"question": "We are 4 people with 1000 taka a week"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["framework"].startswith("pydantic-ai")
+    assert body["advice"]["weekly_cost_bdt"] > 0 and body["advice"]["foods"]
