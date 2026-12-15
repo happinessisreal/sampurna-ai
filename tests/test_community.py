@@ -92,3 +92,46 @@ def test_rag_semantic_contextual_chunks():
     assert all(c.context.startswith("This passage is from") for c in idx.chunks)
     hits = search_literature("hexanal off-flavour masking", top_k=3)
     assert hits and hits[0].context
+
+
+def test_graph_rag_and_vector_index():
+    from backend.agent.knowledge_graph import get_graph
+    from backend.agent.rag import get_literature_index, graph_rag
+
+    g = get_graph()
+    counts = g.stats()
+    assert counts["Food"] >= 10 and counts["COMPLEMENTS"] > 0 and counts["MENTIONS_FOOD"] > 0
+    res = graph_rag("what complements rice for lysine", top_k=3)
+    assert any("limited in lysine" in f for f in res["graph_facts"])
+    assert res["hits"]
+    idx = get_literature_index()
+    sims = idx.vector_scores(idx.vectorizer.transform(["soy protein texture extrusion"]))
+    assert sims.max() > 0  # sqlite-vec nearest-neighbour search returns scores
+
+
+def test_warehouse_parquet_and_duckdb(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAMPURNA_WAREHOUSE", str(tmp_path / "wh"))
+    r = client.post("/api/price-reports", json={"ingredient_id": "chickpea", "price": 120})
+    assert r.status_code == 200
+    client.post("/api/feedback", json={"dish": "Dal khichuri", "rating": -1, "reason": "taste"})
+    data = client.get("/api/analytics").json()
+    assert data["snapshot"]["tables"]["foods"]["rows"] > 10
+    assert (tmp_path / "wh" / "foods").exists()
+    assert data["cheapest_protein"] and data["crowd_vs_list"][0]["id"] == "chickpea"
+    assert data["dish_feedback"][0]["dish"] == "Dal khichuri"
+
+
+def test_tcb_scraper_parsing():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("scrape", Path(__file__).parents[1] / "scripts" / "scrape_tcb_prices.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    html = '<table><tr><td>১</td><td>12/12/2026</td><td><a href="https://x/a.pdf">pdf</a></td></tr>' \
+           '<tr><td>২</td><td>12/13/2026</td><td><a href="https://x/b.pdf">pdf</a></td></tr></table>'
+    assert mod.latest_pdf(html) == ("2026-12-13", "https://x/b.pdf")
+    lines = ["মশুর ডাল (বড় দানা) প্রতি কেজি ৯০ ১০০ ৯০ ১০০", "আটা সাদা (খোলা)", "ছোলা (মানভেদে) প্রতি কেজি ১১০ ১২০ ১১০ ১২০"]
+    found, report = mod.match(lines, {"red_lentil": 105.0, "chickpea": 105.0})
+    assert found == {"red_lentil": 95.0, "chickpea": 115.0}
+    assert report["mung_bean"]["accepted"] is False

@@ -18,7 +18,7 @@ from backend.agent.orchestrator import (
     inspect_prototype_image,
     run_four_agent_formulation,
 )
-from backend.agent.rag import list_all_papers, search_literature
+from backend.agent.rag import graph_rag, list_all_papers, search_literature
 from backend.core.baselines import compare_to_baselines
 from backend.core.chemistry import analyze_molecular_sensory
 from backend.core.data import (
@@ -192,8 +192,22 @@ def reference_patterns() -> dict[str, Any]:
 @app.get("/api/papers")
 def papers(q: str | None = None, top_k: int = 4) -> dict[str, Any]:
     if q and q.strip():
-        return {"query": q, "hits": [h.model_dump() for h in search_literature(q, top_k=top_k)]}
+        res = graph_rag(q, top_k=top_k)
+        return {"query": q, "hits": [h.model_dump() for h in res["hits"]], "graph_facts": res["graph_facts"]}
     return {"papers": list_all_papers()}
+
+
+@app.get("/api/knowledge-graph")
+def knowledge_graph(q: str | None = None) -> dict[str, Any]:
+    """Kùzu knowledge-graph size, plus the foods/amino acids and facts it finds for a question."""
+    from backend.agent.knowledge_graph import get_graph
+
+    g = get_graph()
+    out: dict[str, Any] = {"engine": "kuzu", "counts": g.stats()}
+    if q:
+        foods, aas = g.entities(q)
+        out.update(query=q, foods=foods, amino_acids=aas, facts=g.boosts(q)[1])
+    return out
 
 
 @app.get("/api/mcp-manifest")
@@ -322,6 +336,9 @@ def api_report_download(req: ReportGenerateRequest) -> PlainTextResponse:
 from backend.community import router as community_router  # noqa: E402
 
 app.include_router(community_router)
+from backend.warehouse import router as warehouse_router  # noqa: E402
+
+app.include_router(warehouse_router)
 
 
 # Serve built React SPA if present (single-origin container deployment)

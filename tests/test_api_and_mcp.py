@@ -24,7 +24,7 @@ def test_health_and_reference_endpoints():
     assert data["status"] == "ok"
     assert data["dataset"]["plant_ingredients"] == 14
     assert data["dataset"]["papers"] == 10
-    assert data["mcp_tools"] == 5
+    assert data["mcp_tools"] == 6
 
     presets = client.get("/api/presets").json()
     assert len(presets) == 4

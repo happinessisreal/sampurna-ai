@@ -8,8 +8,11 @@ Pipeline:
 3. Contextual retrieval (Anthropic-style): every chunk is indexed with a short
    context header naming its paper, section and the paper's key terms, so a
    chunk such as "it reduced hexanal" is still found by "soy off-flavour".
-4. Hybrid scoring: contextual-chunk TF-IDF cosine blended with exact
-   keyword overlap, then diversity across papers.
+4. Hybrid scoring: contextual TF-IDF cosine (0.45) + dense LSA embeddings
+   searched in a sqlite-vec vector index (0.35) + exact keyword overlap (0.2).
+5. Graph RAG: passages linked in the Kùzu knowledge graph to the foods and
+   amino acids named in the question get a boost (knowledge_graph.py), and the
+   graph's facts are returned with the passages.
 """
 
 from __future__ import annotations
@@ -18,10 +21,16 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+import sqlite3
+import threading
+
 import numpy as np
+import sqlite_vec
 from pydantic import BaseModel
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
 
 from backend.core.data import DATA_DIR
 
@@ -130,6 +139,8 @@ def _parse_sections(path: Path) -> list[PaperChunk]:
     return chunks
 
 
+VECTOR_DIMS = 32
+GRAPH_WEIGHT = 0.15
 SEMANTIC_BREAK = 0.08
 MAX_CHUNK_CHARS = 700
 MIN_CHUNK_CHARS = 160
@@ -204,8 +215,40 @@ class LiteratureIndex:
         self.matrix = self.vectorizer.fit_transform(corpus)
         analyze = self.vectorizer.build_analyzer()
         self.terms = [set(analyze(c.text)) for c in chunks]
+        self._build_vectors()
 
-    def search(self, query: str, top_k: int = 4) -> list[RagHit]:
+    def _build_vectors(self) -> None:
+        """Dense LSA embeddings (TF-IDF -> TruncatedSVD, L2-normalised) in a sqlite-vec index."""
+        dims = max(2, min(VECTOR_DIMS, self.matrix.shape[0] - 1, self.matrix.shape[1] - 1))
+        self.svd = TruncatedSVD(n_components=dims, random_state=0).fit(self.matrix)
+        emb = normalize(self.svd.transform(self.matrix))
+        self.vec_lock = threading.Lock()
+        self.vdb = sqlite3.connect(":memory:", check_same_thread=False)
+        self.vdb.enable_load_extension(True)
+        sqlite_vec.load(self.vdb)
+        self.vdb.enable_load_extension(False)
+        self.vdb.execute(f"CREATE VIRTUAL TABLE chunk_vec USING vec0(embedding float[{dims}] distance_metric=cosine)")
+        self.vdb.executemany(
+            "INSERT INTO chunk_vec(rowid, embedding) VALUES (?, ?)",
+            [(i, sqlite_vec.serialize_float32(v.astype(np.float32).tolist())) for i, v in enumerate(emb)],
+        )
+
+    def vector_scores(self, q_vec) -> np.ndarray:
+        """Cosine similarity of the query to every chunk, by k-nearest-neighbour search in sqlite-vec."""
+        q = normalize(self.svd.transform(q_vec))[0].astype(np.float32)
+        out = np.zeros(len(self.chunks))
+        if not np.any(q):
+            return out
+        with self.vec_lock:
+            rows = self.vdb.execute(
+                "SELECT rowid, distance FROM chunk_vec WHERE embedding MATCH ? AND k = ?",
+                (sqlite_vec.serialize_float32(q.tolist()), len(self.chunks)),
+            ).fetchall()
+        for rowid, dist in rows:
+            out[rowid] = max(0.0, 1.0 - dist)
+        return out
+
+    def search(self, query: str, top_k: int = 4, boosts: dict[int, float] | None = None) -> list[RagHit]:
         clean_q = re.sub(r"[^\w\s+-]", " ", query).strip() or "plant protein meat analogue texture"
         q_vec = self.vectorizer.transform([clean_q])
         dense = cosine_similarity(q_vec, self.matrix).flatten()
@@ -213,7 +256,10 @@ class LiteratureIndex:
         overlap = [
             len(q_terms & t) / max(len(q_terms), 1) for t in self.terms
         ]
-        sims = 0.8 * dense + 0.2 * np.asarray(overlap)
+        vec = self.vector_scores(q_vec)
+        sims = 0.45 * dense + 0.35 * vec + 0.2 * np.asarray(overlap)
+        if boosts:  # Graph RAG: passages linked to the question's foods / amino acids
+            sims = sims + GRAPH_WEIGHT * np.asarray([boosts.get(i, 0.0) for i in range(len(self.chunks))]) * (sims > 0)
         ranked_indices = sims.argsort()[::-1]
 
         hits: list[RagHit] = []
@@ -254,8 +300,21 @@ def get_literature_index() -> LiteratureIndex:
     return LiteratureIndex(_contextualize(chunks))
 
 
+def graph_rag(query: str, top_k: int = 4) -> dict:
+    """Hybrid retrieval plus knowledge-graph boosts; returns passages and graph facts."""
+    boosts: dict[int, float] = {}
+    facts: list[str] = []
+    try:
+        from backend.agent.knowledge_graph import get_graph
+
+        boosts, facts = get_graph().boosts(query)
+    except Exception:  # pragma: no cover - graph is an enhancement, never a hard failure
+        pass
+    return {"hits": get_literature_index().search(query, top_k=top_k, boosts=boosts), "graph_facts": facts}
+
+
 def search_literature(query: str, top_k: int = 4) -> list[RagHit]:
-    return get_literature_index().search(query, top_k=top_k)
+    return graph_rag(query, top_k=top_k)["hits"]
 
 
 def list_all_papers() -> list[dict[str, str | None]]:

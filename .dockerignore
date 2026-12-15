@@ -9,3 +9,6 @@ frontend/dist
 .env
 .env.*
 *.log
+data/sampurna.db
+data/warehouse/
+data/scrape/

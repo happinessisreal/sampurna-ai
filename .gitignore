@@ -23,3 +23,5 @@ frontend/.vite/
 
 # Local pilot database
 data/sampurna.db
+data/warehouse/
+data/scrape/

@@ -435,7 +435,7 @@ def run_four_agent_formulation(req: FormulateAgentRequest) -> FormulateAgentResp
             step=2,
             agent_name_en="Molecular & Sensory Chemist",
             agent_name_bn="২. মলিকুলার ও সেন্সরি কেমিস্ট এজেন্ট",
-            model_used="PubChem-Matrix + TF-IDF-RAG",
+            model_used="PubChem-Matrix + Graph RAG (Kùzu + sqlite-vec)",
             tools_called=["analyze_molecular_sensory", "search_food_literature"],
             latency_ms=t2_ms,
             status="PASSED",

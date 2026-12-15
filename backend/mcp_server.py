@@ -78,6 +78,18 @@ def search_food_literature(query: str, top_k: int = 3) -> list[dict]:
 
 
 @mcp.tool()
+def query_knowledge_graph(question: str) -> dict:
+    """Graph RAG: foods and amino acids in the question, facts from the Kùzu knowledge graph
+    (limiting amino acids, complementary foods), and the graph-boosted paper passages."""
+    from backend.agent.knowledge_graph import get_graph
+    from backend.agent.rag import graph_rag
+
+    foods, aas = get_graph().entities(question)
+    res = graph_rag(question, top_k=3)
+    return {"foods": foods, "amino_acids": aas, "facts": res["graph_facts"], "passages": [h.model_dump() for h in res["hits"]]}
+
+
+@mcp.tool()
 def generate_impact_report(
     product_name: str,
     product_format: str,
@@ -113,8 +125,13 @@ def get_mcp_manifest() -> dict:
         },
         {
             "name": "search_food_literature",
-            "description": "Contextual RAG (context headers + semantic chunking, hybrid TF-IDF/keyword) over 10 open-access food science papers with DOIs.",
+            "description": "Contextual Graph RAG (semantic chunks, sqlite-vec vectors, TF-IDF, keyword, Kùzu graph boost) over 10 open-access papers with DOIs.",
             "args": ["query", "top_k"],
+        },
+        {
+            "name": "query_knowledge_graph",
+            "description": "Graph RAG over a Kùzu knowledge graph of foods, amino acids, papers and passages.",
+            "args": ["question"],
         },
         {
             "name": "generate_impact_report",

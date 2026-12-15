@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-15",
-  "source": "Dhaka retail market survey and TCB published prices (manual entry)",
+  "updated": "2026-12-13",
+  "source": "TCB daily Dhaka retail list 2026-12-13 (OCR scrape, reviewed)",
   "note": "Update with scripts/update_prices.py"
 }

@@ -40,7 +40,7 @@ Bangladesh ranks near the bottom globally in quality animal-protein intake (**~1
 flowchart TD
     UI["React 19 + TypeScript + Tailwind SPA (বাংলা Primary + EN Switch)"]
     API["FastAPI Single-Origin Server (Azure Container Apps)"]
-    MCP["FastMCP Server (sampurna-formulation-mcp — 5 Live Tools)"]
+    MCP["FastMCP Server (sampurna-formulation-mcp — 6 Live Tools)"]
 
     subgraph Core["Deterministic Scientific Core (Zero LLM Hallucination)"]
         DATA["18 Verified Ingredients + FAO 2013 / WHO 2007 Patterns + PubChem CIDs"]
@@ -78,10 +78,11 @@ sampurna-ai/
 ├── assets/
 │   └── logo.svg                 # Vector brand banner for documentation
 ├── backend/
-│   ├── agent/                   # 4-Agent R&D Copilot, TF-IDF RAG & LLM client
+│   ├── agent/                   # 4-Agent R&D Copilot, LLM client, Graph RAG: Kùzu knowledge graph + sqlite-vec vectors + contextual chunks
 │   ├── core/                    # Deterministic SciPy HiGHS LP, scoring, chemistry, economics & report
 │   ├── main.py                  # Single-origin FastAPI server (/api/* + SPA static hosting)
-│   ├── mcp_server.py            # MCP server: 5 formulation tools
+│   ├── mcp_server.py            # MCP server: 6 formulation tools (incl. Graph RAG)
+│   ├── warehouse.py             # Parquet snapshots + DuckDB analytics (/api/analytics)
 │   ├── mcp_nutrition.py         # MCP server: household protein need, weekly plan, SMS reply
 │   └── mcp_prices.py            # MCP server: food prices, freshness, crowd price reports
 ├── data/
@@ -134,6 +135,9 @@ uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000
 uv run python -m backend.mcp_server      # formulation tools
 uv run python -m backend.mcp_nutrition   # meal-plan tools
 uv run python -m backend.mcp_prices      # price tools
+
+# Refresh food prices from TCB's daily list (headless Chromium + Tesseract Bangla OCR)
+uv run python scripts/scrape_tcb_prices.py --tessdata /path/to/tessdata   # add --apply to write them
 
 # 5. Build & verify Docker container locally
 docker build -t sampurna-ai .
