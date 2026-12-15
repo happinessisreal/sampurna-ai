@@ -65,3 +65,30 @@ def test_opencode_provider_selected(monkeypatch):
     st = get_foundry_status()
     assert st.provider == "opencode" and st.configured
     assert st.model == "muse-ember-1.1-free" and st.resource.startswith("https://opencode.ai/zen/go/")
+
+
+def test_nutrition_and_prices_mcp_tools():
+    from backend.mcp_nutrition import household_protein_need, plan_week, sms_meal_plan
+    from backend.mcp_prices import crowd_prices, list_food_prices, price_freshness, report_price
+
+    need = household_protein_need(adults=2, children=2)
+    assert need["total_g_per_day"] == 150
+    week = plan_week(people=4, budget_bdt=1000)
+    assert week["feasible"] and week["total_cost_bdt"] > 0 and week["shopping_list_kg"]
+    assert "কেজি" in sms_meal_plan("4 1000")
+    rows = list_food_prices()
+    assert rows[0]["bdt_per_100g_protein"] <= rows[-1]["bdt_per_100g_protein"]
+    assert "age_days" in price_freshness()
+    report_price("red_lentil", 110)
+    assert crowd_prices()  # summary returned
+
+
+def test_rag_semantic_contextual_chunks():
+    from backend.agent.rag import get_literature_index, search_literature, semantic_chunks
+
+    text = "Soy protein forms fibres when extruded. Extrusion aligns protein strands. " * 6 + "Rice prices rose in Dhaka markets last year."
+    assert len(semantic_chunks(text)) >= 1
+    idx = get_literature_index()
+    assert all(c.context.startswith("This passage is from") for c in idx.chunks)
+    hits = search_literature("hexanal off-flavour masking", top_k=3)
+    assert hits and hits[0].context

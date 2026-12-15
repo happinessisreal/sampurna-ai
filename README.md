@@ -81,7 +81,9 @@ sampurna-ai/
 │   ├── agent/                   # 4-Agent R&D Copilot, TF-IDF RAG & LLM client
 │   ├── core/                    # Deterministic SciPy HiGHS LP, scoring, chemistry, economics & report
 │   ├── main.py                  # Single-origin FastAPI server (/api/* + SPA static hosting)
-│   └── mcp_server.py            # Model Context Protocol server (5 formulation tools)
+│   ├── mcp_server.py            # MCP server: 5 formulation tools
+│   ├── mcp_nutrition.py         # MCP server: household protein need, weekly plan, SMS reply
+│   └── mcp_prices.py            # MCP server: food prices, freshness, crowd price reports
 ├── data/
 │   ├── ingredients.csv          # 14 Bangladeshi plant/fungal crops + 4 animal baselines
 │   ├── reference_patterns.csv   # FAO (2013) DIAAS & WHO (2007) PDCAAS amino acid patterns
@@ -129,7 +131,9 @@ cd frontend && npm install && npm run build && cd ..
 uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
 # 4. Run standalone Model Context Protocol server
-uv run python -m backend.mcp_server
+uv run python -m backend.mcp_server      # formulation tools
+uv run python -m backend.mcp_nutrition   # meal-plan tools
+uv run python -m backend.mcp_prices      # price tools
 
 # 5. Build & verify Docker container locally
 docker build -t sampurna-ai .

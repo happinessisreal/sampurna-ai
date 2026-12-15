@@ -113,7 +113,7 @@ def get_mcp_manifest() -> dict:
         },
         {
             "name": "search_food_literature",
-            "description": "TF-IDF cosine RAG retriever over 10 verified open-access food science papers with DOIs.",
+            "description": "Contextual RAG (context headers + semantic chunking, hybrid TF-IDF/keyword) over 10 open-access food science papers with DOIs.",
             "args": ["query", "top_k"],
         },
         {
@@ -122,7 +122,21 @@ def get_mcp_manifest() -> dict:
             "args": ["product_name", "product_format", "target_customer", "grams_by_id"],
         },
     ]
+    servers = [
+        {"name": "sampurna-formulation-mcp", "command": "uv run python -m backend.mcp_server", "tools": [t["name"] for t in tools]},
+        {
+            "name": "sampurna-nutrition-mcp",
+            "command": "uv run python -m backend.mcp_nutrition",
+            "tools": ["household_protein_need", "plan_week", "sms_meal_plan"],
+        },
+        {
+            "name": "sampurna-prices-mcp",
+            "command": "uv run python -m backend.mcp_prices",
+            "tools": ["list_food_prices", "price_freshness", "crowd_prices", "report_price"],
+        },
+    ]
     return {
+        "servers": servers,
         "server_name": "sampurna-formulation-mcp",
         "transport": "stdio / FastMCP",
         "command": "uv run python -m backend.mcp_server",
