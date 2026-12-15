@@ -84,3 +84,46 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 }
+
+/* ---------- Pilot / community features (backend/community.py) ---------- */
+
+const post = <T>(url: string, body: unknown, method = 'POST') =>
+  jsonReq<T>(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+export type Condition = 'none' | 'anaemia' | 'diabetes' | 'kidney' | 'pregnancy_t1' | 'pregnancy_t2' | 'pregnancy_t3'
+export interface ClientRecord {
+  id: string
+  name: string
+  notes: string
+  condition: Condition
+  plan: Record<string, unknown>
+  created: number
+  updated: number
+}
+export interface PriceMeta {
+  updated: string | null
+  source: string
+  age_days: number | null
+  stale: boolean
+  stale_after_days: number
+}
+
+export const community = {
+  savePlan: (data: unknown, kind: 'household' | 'client' | 'canteen' = 'household') =>
+    post<{ id: string }>('/api/plans', { kind, data }),
+  getPlan: (id: string) => jsonReq<{ id: string; kind: string; data: Record<string, unknown> }>(`/api/plans/${encodeURIComponent(id)}`),
+  feedback: (b: { dish: string; rating: 1 | -1; reason?: string; comment?: string; plan_id?: string; lang: 'bn' | 'en' }) =>
+    post<{ ok: boolean }>('/api/feedback', b),
+  feedbackSummary: () =>
+    jsonReq<{ dishes: Array<{ dish: string; up: number; down: number }>; reasons: Record<string, number> }>('/api/feedback/summary'),
+  reportPrice: (ingredient_id: string, price: number, place?: string) =>
+    post<{ ok: boolean }>('/api/price-reports', { ingredient_id, price, place }),
+  priceReports: () =>
+    jsonReq<{ days: number; foods: Record<string, { median: number; reports: number }> }>('/api/price-reports/summary'),
+  priceMeta: () => jsonReq<PriceMeta>('/api/prices/meta'),
+  clients: () => jsonReq<ClientRecord[]>('/api/clients'),
+  createClient: (c: Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>) => post<ClientRecord>('/api/clients', c),
+  updateClient: (id: string, c: Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>) =>
+    post<ClientRecord>(`/api/clients/${encodeURIComponent(id)}`, c, 'PUT'),
+  deleteClient: (id: string) => jsonReq<{ ok: boolean }>(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}

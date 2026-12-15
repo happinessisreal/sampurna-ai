@@ -66,12 +66,12 @@ PRESETS: list[dict[str, Any]] = [
             include_ids=["red_lentil", "oyster_mushroom", "green_jackfruit"],
         ).model_dump(),
         "brief_bn": "ঢাকার মধ্যবিত্ত পরিবারের জন্য ১৬ টাকার মধ্যে ডাল-গন্ধহীন সম্পূর্ণ প্রোটিন উদ্ভিজ্জ কিমা ও বাংলা রেসিপি তৈরি করো",
-        "brief_en": "Formulate a low-cost, zero-beany complete-protein plant keema under 16 BDT for Dhaka households",
+        "brief_en": "A plant-based keema with complete protein and no beany taste, under ৳16 per serving, for Dhaka families",
     },
     {
         "id": "rmg_khichuri",
-        "name_bn": "গার্মেন্টস খিচুড়ি প্রিমিক্স",
-        "name_en": "RMG Canteen Khichuri Premix",
+        "name_bn": "কারখানার ক্যান্টিন খিচুড়ি",
+        "name_en": "Factory Canteen Khichuri",
         "subtitle_bn": "দৈনিক ১০,০০০ কর্মীর জন্য TCB ভর্তুকি প্রিমিক্স",
         "subtitle_en": "Institutional fortified dal-rice premix for 10,000 RMG workers",
         "request": OptimizeRequest(
@@ -84,12 +84,12 @@ PRESETS: list[dict[str, Any]] = [
             include_ids=["red_lentil", "white_rice"],
         ).model_dump(),
         "brief_bn": "গার্মেন্টস কারখানার ক্যান্টিনে ১০,০০০ কর্মীর জন্য সাশ্রয়ী সম্পূর্ণ প্রোটিন খিচুড়ি প্রিমিক্স তৈরি করো",
-        "brief_en": "Create an ultra-affordable fortified khichuri premix for a 10,000-worker RMG garment canteen",
+        "brief_en": "A very low-cost khichuri ready-mix with complete protein for a garment-factory canteen serving 10,000 workers",
     },
     {
         "id": "green_patty",
-        "name_bn": "সর্বনিম্ন কার্বন প্যাটি",
-        "name_en": "Ultra-Low-Carbon Patty",
+        "name_bn": "কম কার্বনের প্যাটি",
+        "name_en": "Low-Carbon Patty",
         "subtitle_bn": "সর্বনিম্ন CO₂e ও কাঁঠাল-মাশরুম টেক্সচার",
         "subtitle_en": "Minimize LCA greenhouse gas emissions with jackfruit-mushroom bite",
         "request": OptimizeRequest(
@@ -100,12 +100,12 @@ PRESETS: list[dict[str, Any]] = [
             include_ids=["oyster_mushroom", "green_jackfruit"],
         ).model_dump(),
         "brief_bn": "সর্বনিম্ন কার্বন ফুটপ্রিন্টে কাঁচা কাঁঠাল ও অয়েস্টার মাশরুম দিয়ে বার্গার প্যাটি তৈরি করো",
-        "brief_en": "Design an ultra-low-carbon plant burger patty using green jackfruit and oyster mushroom",
+        "brief_en": "A plant-based burger patty with the lowest possible climate impact, using green jackfruit and oyster mushroom",
     },
     {
         "id": "allergen_free",
-        "name_bn": "গ্লুটেন-ফ্রি হাই-DIAAS",
-        "name_en": "Gluten & Soy-Free High-DIAAS",
+        "name_bn": "সয়া ও গ্লুটেন-মুক্ত মিশ্রণ",
+        "name_en": "Soy- & Gluten-Free Blend",
         "subtitle_bn": "সয়া, গ্লুটেন ও বাদাম মুক্ত সম্পূর্ণ প্রোটিন",
         "subtitle_en": "100% soy-free, gluten-free, peanut-free complete amino profile",
         "request": OptimizeRequest(
@@ -116,7 +116,7 @@ PRESETS: list[dict[str, Any]] = [
             include_ids=["red_lentil", "oyster_mushroom"],
         ).model_dump(),
         "brief_bn": "সয়া, গ্লুটেন ও বাদাম ছাড়া উচ্চ DIAAS মানের সম্পূর্ণ উদ্ভিজ্জ প্রোটিন ব্লেন্ড তৈরি করো",
-        "brief_en": "Formulate a soy-free, gluten-free, peanut-free complete protein blend with DIAAS >= 1.0",
+        "brief_en": "A complete-protein blend with no soy, gluten or peanut",
     },
 ]
 
@@ -317,6 +317,11 @@ def api_report_download(req: ReportGenerateRequest) -> PlainTextResponse:
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="SAMPURNA_IMPACT_REPORT.md"'},
     )
+
+
+from backend.community import router as community_router  # noqa: E402
+
+app.include_router(community_router)
 
 
 # Serve built React SPA if present (single-origin container deployment)

@@ -41,40 +41,174 @@
   font-display: swap;
 }
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic colour tokens — every component uses these, so light/dark is one class switch. */
+@theme {
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-muted: var(--c-muted);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-ink-3: var(--c-ink-3);
+  --color-brand: var(--c-brand);
+  --color-brand-solid: var(--c-brand-solid);
+  --color-brand-solid-hover: var(--c-brand-solid-hover);
+  --color-brand-soft: var(--c-brand-soft);
+  --color-on-brand: var(--c-on-brand);
+  --color-teal: var(--c-teal);
+  --color-teal-soft: var(--c-teal-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-solid: var(--c-danger-solid);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-danger-ink: var(--c-danger-ink);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-warn-ink: var(--c-warn-ink);
+  --color-warn-line: var(--c-warn-line);
+}
+
 :root {
-  --bg-canvas: #F5F7F5;
-  --bg-surface: #FFFFFF;
-  --bg-surface-alt: #EEF3EF;
-  --bg-dark-lab: #0D1F18;
-  --brand-emerald: #0B5D42;
-  --brand-emerald-soft: #E3F4EC;
-  --brand-teal: #0D9488;
-  --brand-teal-soft: #E0F5F3;
-  --accent-amber: #B45309;
-  --accent-amber-soft: #FEF3C7;
-  --accent-terracotta: #C2410C;
-  --text-primary: #0F231B;
-  --text-secondary: #3D554B;
-  --text-muted: #6B8077;
-  --border-subtle: #DCE5DF;
+  /* Light — warm paper neutrals with an emerald accent */
+  color-scheme: light;
+  --c-canvas: #F7F6F3;
+  --c-surface: #FFFFFF;
+  --c-muted: #F1EFEB;
+  --c-line: #E7E4DE;
+  --c-line-strong: #D5D1C9;
+  --c-ink: #1C1A17;
+  --c-ink-2: #46423C;
+  --c-ink-3: #77726A;
+  --c-brand: #047857;
+  --c-brand-solid: #047857;
+  --c-brand-solid-hover: #065F46;
+  --c-brand-soft: #E8F5EF;
+  --c-on-brand: #FFFFFF;
+  --c-teal: #0F766E;
+  --c-teal-soft: #E6F4F2;
+  --c-danger: #C2410C;
+  --c-danger-solid: #DC4A1F;
+  --c-danger-soft: #FDEEE8;
+  --c-danger-ink: #9A3412;
+  --c-warn: #B45309;
+  --c-warn-soft: #FDF3E2;
+  --c-warn-ink: #8A4508;
+  --c-warn-line: #F2D7A6;
+}
+
+/* Screen only: paper is always printed with the light palette. */
+@media screen {
+  .dark {
+    /* Dark — deep warm charcoal with mint highlights */
+    color-scheme: dark;
+    --c-canvas: #0F0F0E;
+    --c-surface: #181716;
+    --c-muted: #211F1D;
+    --c-line: #2B2926;
+    --c-line-strong: #3B3834;
+    --c-ink: #F3F1EE;
+    --c-ink-2: #CDC8C1;
+    --c-ink-3: #9C968E;
+    --c-brand: #4ADE9F;
+    --c-brand-solid: #34D399;
+    --c-brand-solid-hover: #6EE7B7;
+    --c-brand-soft: #12261D;
+    --c-on-brand: #052E1F;
+    --c-teal: #5EEAD4;
+    --c-teal-soft: #10282A;
+    --c-danger: #FB8C63;
+    --c-danger-solid: #E85D33;
+    --c-danger-soft: #2E1811;
+    --c-danger-ink: #FDB89C;
+    --c-warn: #FBBF4D;
+    --c-warn-soft: #2A2112;
+    --c-warn-ink: #FCD38A;
+    --c-warn-line: #5A4418;
+  }
+}
+
+::selection {
+  background: color-mix(in srgb, var(--c-brand-solid) 25%, transparent);
 }
 
 body {
-  font-family: "July", "Purno", system-ui, -apple-system, sans-serif;
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
+  font-feature-settings: "cv11", "ss01";
+  font-family: "Inter", "July", "Purno", system-ui, -apple-system, sans-serif;
+  background-color: var(--c-canvas);
+  color: var(--c-ink);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+/* Numbers line up in columns; same typeface as the rest of the UI. */
 .font-mono-tech {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Real code (tool names, config, report source) only. */
+.font-code {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Number inside a circle: trim the line box to the digit's cap height so it sits
+   in the optical centre in both Latin and Bangla digits. */
+.num-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.num-badge-glyph {
+  display: block;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+
+/* Visible keyboard focus everywhere. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--c-brand);
+  outline-offset: 2px;
+}
+
+/* Hide number-input spinners where we provide our own +/- controls. */
+.no-spin::-webkit-outer-spin-button,
+.no-spin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.no-spin {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
 
 @media print {
   header,
+  footer,
   .no-print {
     display: none !important;
   }
   body {
     background: #ffffff !important;
+  }
+  /* "Print" on the impact report prints the report alone: drop everything in the
+     page that neither is the report nor contains it. */
+  body.print-report main *:not(:has(.print-area)):not(.print-area):not(.print-area *) {
+    display: none !important;
+  }
+  body.print-report .print-area {
+    border: 0 !important;
+    padding: 0 !important;
+  }
+  .print-area .print-expand {
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
   }
 }

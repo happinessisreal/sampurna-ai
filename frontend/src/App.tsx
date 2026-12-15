@@ -1,12 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { ArrowLeft, ArrowRight, Briefcase, House, Loader2, Moon, Stethoscope, Sun } from 'lucide-react'
 import { api } from './api'
 import { AgentCopilot } from './components/AgentCopilot'
 import { EconomicsReport } from './components/EconomicsReport'
+import { FoodDatabase } from './components/FoodDatabase'
 import { FormulationLab } from './components/FormulationLab'
+import { ClientsPanel } from './components/consumer/ClientsPanel'
+import { FoodGuide } from './components/consumer/FoodGuide'
+import { CONSUMER_KEY } from './components/consumer/household'
+import { MealPlanner } from './components/consumer/MealPlanner'
 import { MolecularLab } from './components/MolecularLab'
-import { ProvenanceView } from './components/ProvenanceView'
+import { NumberBadge, PageHeader, btn, cx, inputCls } from './components/ui'
 import { COPY } from './i18n'
+import { applyTheme, initialTheme, type Theme } from './theme'
 import type {
+  Audience,
   EconomicsRequest,
   FormulateAgentResponse,
   HealthInfo,
@@ -17,7 +25,7 @@ import type {
   ParetoPoint,
   ParetoResponse,
   Preset,
-  TabId,
+  Section,
 } from './types'
 
 const DEFAULT_ECON: EconomicsRequest = {
@@ -29,28 +37,61 @@ const DEFAULT_ECON: EconomicsRequest = {
 }
 
 const DEFAULT_REQ: OptimizeRequest = {
-  mode: 'meat_analogue',
+  mode: 'cheapest',
   standard: 'fao_2013_diaas',
   price_tier: 'open_market',
   min_score: 1.0,
-  max_budget_bdt: 16.0,
+  max_budget_bdt: null,
   max_mass_g: 250.0,
   protein_target_g: 20.0,
   cost_weight: 0.55,
-  excluded_allergens: ['peanut'],
-  include_ids: ['red_lentil', 'oyster_mushroom', 'green_jackfruit'],
+  excluded_allergens: [],
+  include_ids: [],
   exclude_ids: [],
   price_overrides: {},
   min_fibrous_share: 0.35,
   economics: DEFAULT_ECON,
 }
 
+/** Each audience has its own pages; the first one opens by default. */
+const SECTIONS: Record<Audience, Section[]> = {
+  home: ['plan', 'shopping', 'guide'],
+  nutri: ['client', 'recipe', 'foods'],
+  biz: ['canteen', 'product', 'scale', 'taste', 'ai'],
+}
+/** Business pages that form a numbered flow: build the recipe, then cost and report it. */
+const FLOW: Section[] = ['product', 'scale']
+const AUDIENCES: Array<{ id: Audience; icon: typeof House; param: string }> = [
+  { id: 'home', icon: House, param: 'home' },
+  { id: 'nutri', icon: Stethoscope, param: 'nutritionist' },
+  { id: 'biz', icon: Briefcase, param: 'business' },
+]
+
+function initialRoute(): { audience: Audience; section: Section } {
+  const q = new URLSearchParams(window.location.search)
+  const audience = AUDIENCES.find((a) => a.param === q.get('view'))?.id ?? 'home'
+
+  const sec = q.get('section') as Section | null
+  return { audience, section: sec && SECTIONS[audience].includes(sec) ? sec : SECTIONS[audience][0] }
+}
+
 export function App() {
-  const [lang, setLang] = useState<Lang>('bn')
-  const [activeTab, setActiveTab] = useState<TabId>('formulation')
+  const [lang, setLang] = useState<Lang>(() => {
+    const q = new URLSearchParams(window.location.search).get('lang')
+    if (q === 'en' || q === 'bn') return q
+    try {
+      return localStorage.getItem('sampurna.lang') === 'en' ? 'en' : 'bn'
+    } catch {
+      return 'bn'
+    }
+  })
+  const [theme, setTheme] = useState<Theme>(initialTheme)
+  const [route, setRoute] = useState(initialRoute)
+  const lastSection = useRef<Record<Audience, Section>>({ home: 'plan', nutri: 'client', biz: 'canteen' })
+
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
-  const [activePresetId, setActivePresetId] = useState<string>('dhaka_keema')
+  const [activePresetId, setActivePresetId] = useState('')
   const [plantIngs, setPlantIngs] = useState<Ingredient[]>([])
   const [baselines, setBaselines] = useState<Ingredient[]>([])
   const [req, setReq] = useState<OptimizeRequest>(DEFAULT_REQ)
@@ -62,52 +103,88 @@ export function App() {
   const [agentLoading, setAgentLoading] = useState(false)
 
   const t = COPY[lang]
+  const { audience, section } = route
 
-  const runOptimize = async (overrideReq?: OptimizeRequest) => {
-    const payload = { ...(overrideReq ?? req), economics: econReq }
-    setOptLoading(true)
+  // ---- Preferences & URL ----
+  useEffect(() => {
+    document.documentElement.lang = lang
     try {
-      const [optRes, parRes] = await Promise.all([api.optimize(payload), api.pareto(payload)])
-      setOptResult(optRes)
-      setPareto(parRes)
-    } finally {
-      setOptLoading(false)
+      localStorage.setItem('sampurna.lang', lang)
+    } catch {
+      /* storage unavailable */
     }
-  }
+  }, [lang])
 
   useEffect(() => {
-    api.health().then(setHealth)
+    applyTheme(theme)
+  }, [theme])
+
+  useEffect(() => {
+    lastSection.current[audience] = section
+    const q = new URLSearchParams()
+    if (audience !== 'home') q.set('view', AUDIENCES.find((a) => a.id === audience)!.param)
+    if (section !== SECTIONS[audience][0]) q.set('section', section)
+    const qs = q.toString()
+    window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname)
+    window.scrollTo({ top: 0 })
+  }, [audience, section])
+
+  const toggleTheme = () => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    applyTheme(next) // before re-render, so charts read the new colours
+    setTheme(next)
+  }
+  const goAudience = (a: Audience) => setRoute({ audience: a, section: lastSection.current[a] })
+  const goSection = (s: Section) => setRoute({ audience, section: s })
+
+  // ---- Data ----
+  useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth(null))
     api.presets().then(setPresets)
     api.ingredients().then((d) => {
       setPlantIngs(d.plant_ingredients)
       setBaselines(d.baselines)
     })
-    runOptimize(DEFAULT_REQ)
   }, [])
 
-  const applyPreset = (p: Preset) => {
-    setActivePresetId(p.id)
-    const next: OptimizeRequest = {
-      ...DEFAULT_REQ,
-      ...p.request,
-      price_overrides: p.request.price_overrides ?? {},
-      economics: econReq,
+  const optReqId = useRef(0)
+  const runOptimize = async (r: OptimizeRequest) => {
+    const payload = { ...r, economics: econReq }
+    const id = ++optReqId.current
+    setOptLoading(true)
+    try {
+      const [optRes, parRes] = await Promise.all([api.optimize(payload), api.pareto(payload)])
+      if (id !== optReqId.current) return // a newer calculation superseded this one
+      setOptResult(optRes)
+      setPareto(parRes)
+    } finally {
+      if (id === optReqId.current) setOptLoading(false)
     }
-    setReq(next)
-    runOptimize(next)
+  }
+
+  // Any settings change recalculates automatically after a short pause.
+  useEffect(() => {
+    const timer = setTimeout(() => runOptimize(req), 400)
+    return () => clearTimeout(timer)
+  }, [req])
+
+  /** Edits made by hand no longer match the chosen example. */
+  const editReq: Dispatch<SetStateAction<OptimizeRequest>> = (v) => {
+    setActivePresetId('')
+    setReq(v)
+  }
+
+  const applyPreset = (id: string) => {
+    const p = presets.find((x) => x.id === id)
+    if (!p) return
+    setActivePresetId(id)
+    setReq({ ...DEFAULT_REQ, ...p.request, price_overrides: p.request.price_overrides ?? {}, economics: econReq })
   }
 
   const handleSelectPareto = async (pt: ParetoPoint) => {
     setOptLoading(true)
     try {
-      const res = await api.scoreDirect(
-        pt.grams_by_id,
-        req.standard,
-        req.price_tier,
-        req.price_overrides,
-        econReq
-      )
-      setOptResult(res)
+      setOptResult(await api.scoreDirect(pt.grams_by_id, req.standard, req.price_tier, req.price_overrides, econReq))
     } finally {
       setOptLoading(false)
     }
@@ -115,14 +192,9 @@ export function App() {
 
   const handleRecalcEcon = async (nextEcon: EconomicsRequest) => {
     if (!optResult?.grams_by_id) return
-    const res = await api.scoreDirect(
-      optResult.grams_by_id,
-      req.standard,
-      req.price_tier,
-      req.price_overrides,
-      nextEcon
+    setOptResult(
+      await api.scoreDirect(optResult.grams_by_id, req.standard, req.price_tier, req.price_overrides, nextEcon)
     )
-    setOptResult(res)
   }
 
   const handleRunAgent = async (brief: string) => {
@@ -130,156 +202,189 @@ export function App() {
     try {
       const res = await api.runAgents(brief, req.standard, req.price_tier, lang)
       setAgentResult(res)
-      // Sync active blend with the 4-Agent Copilot result
-      const synced = await api.scoreDirect(
-        Object.fromEntries(res.score.items.map((i) => [i.id, i.grams])),
-        req.standard,
-        req.price_tier,
-        req.price_overrides,
-        econReq
+      // The assistant's recipe becomes the current recipe on the other business pages.
+      setOptResult(
+        await api.scoreDirect(
+          Object.fromEntries(res.score.items.map((i) => [i.id, i.grams])),
+          req.standard,
+          req.price_tier,
+          req.price_overrides,
+          econReq
+        )
       )
-      setOptResult(synced)
     } finally {
       setAgentLoading(false)
     }
   }
 
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: 'formulation', label: t.tab_formulation },
-    { id: 'molecular', label: t.tab_molecular },
-    { id: 'agents', label: t.tab_agents },
-    { id: 'economics', label: t.tab_economics },
-    { id: 'provenance', label: t.tab_provenance },
-  ]
+  // ---- Page chrome ----
+  const audienceLabel: Record<Audience, string> = { home: t.aud_home, nutri: t.aud_nutri, biz: t.aud_biz }
+  const isRecipePage = section === 'recipe' || section === 'product'
+
+  const pageRight = isRecipePage ? (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="flex items-center gap-1.5 text-xs text-ink-3" aria-live="polite">
+        {optLoading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <span className="h-1.5 w-1.5 rounded-full bg-brand-solid" />
+        )}
+        {optLoading ? t.auto_busy : t.auto_on}
+      </span>
+      {presets.length > 0 && (
+        <select
+          aria-label={t.example_label}
+          value={activePresetId}
+          onChange={(e) => applyPreset(e.target.value)}
+          className={cx(inputCls, 'py-1.5 pr-8 text-xs')}
+        >
+          <option value="">{t.example_pick}</option>
+          {presets.map((p) => (
+            <option key={p.id} value={p.id}>
+              {lang === 'bn' ? p.name_bn : p.name_en}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  ) : undefined
 
   return (
-    <div className="min-h-screen bg-[#F5F7F5] text-[#0F231B]">
-      {/* Top Navigation Bar matching Figma */}
-      <header className="sticky top-0 z-30 border-b border-[#DCE5DF] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-8">
-          {/* Botanical Molecule Logo */}
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.svg" alt="Sampurna AI" className="h-9 w-9 rounded-[10px]" />
-            <div>
-              <div className="text-lg font-bold leading-tight text-[#0F231B]">{t.brand}</div>
-              <div className="font-mono-tech text-[10px] font-medium text-[#0D9488]">
-                {t.subbrand}
-              </div>
-            </div>
-          </div>
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
+          <button type="button" onClick={() => goAudience('home')} className="flex items-center gap-2.5 text-left">
+            <img src="/logo.svg" alt="" className="h-8 w-8 rounded-lg" />
+            <span className="leading-tight">
+              <span className="block text-[15px] font-semibold tracking-tight text-ink">{t.brand}</span>
+              <span className="hidden text-xs text-ink-3 sm:block">{t.subbrand}</span>
+            </span>
+          </button>
 
-          {/* Primary Navigation Tabs */}
-          <nav className="flex flex-wrap items-center gap-1">
-            {tabs.map((tab) => (
+          <nav
+            aria-label="Audience"
+            className="order-last flex w-full items-center gap-1 rounded-full border border-line bg-muted p-1 sm:order-none sm:w-auto"
+          >
+            {AUDIENCES.map(({ id, icon: Icon }) => [
+              id === 'nutri' && <span key="divider" aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-line-strong" />,
               <button
-                key={tab.id}
+                key={id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
-                  activeTab === tab.id
-                    ? 'bg-[#E3F4EC] text-[#0B5D42]'
-                    : 'text-[#3D554B] hover:bg-[#EEF3EF]'
-                }`}
+                onClick={() => goAudience(id)}
+                aria-current={audience === id ? 'page' : undefined}
+                className={cx(
+                  'flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 font-medium transition sm:flex-none',
+                  id === 'home' ? 'px-4 text-sm' : 'px-3 text-[13px]',
+                  audience === id ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
+                )}
               >
-                {tab.label}
-              </button>
-            ))}
+                <Icon className={id === 'home' ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+                {audienceLabel[id]}
+              </button>,
+            ])}
           </nav>
 
-          {/* Status Badges & বাংলা | EN Language Switch */}
-          <div className="flex items-center gap-2.5">
-            <span className="hidden items-center gap-1.5 rounded-full bg-[#E3F4EC] px-3 py-1 text-[11px] font-semibold text-[#0B5D42] md:inline-flex">
-              <span className="h-2 w-2 rounded-full bg-[#0B5D42]" />
-              {health?.ai_foundry.configured
-                ? `${health.ai_foundry.provider === 'nebius' ? 'Nebius' : health.ai_foundry.provider === 'gemini' ? 'Gemini' : 'Foundry'} · ${health.ai_foundry.model.replace(/^[^/]+\//, '')}`
-                : lang === 'bn'
-                  ? 'Nebius · Kimi K3.1 প্রস্তুত'
-                  : 'AI · Deterministic'}
-            </span>
-            <span className="font-mono-tech hidden rounded-full bg-[#E0F5F3] px-3 py-1 text-[11px] font-medium text-[#0D9488] sm:inline-block">
-              MCP · {health?.mcp_tools ?? 5} Tools
-            </span>
-
-            <div className="flex items-center rounded-full border border-[#B8CAC0] bg-[#EEF3EF] p-0.5">
-              <button
-                type="button"
-                onClick={() => setLang('bn')}
-                className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-                  lang === 'bn' ? 'bg-[#0B5D42] text-white' : 'text-[#3D554B]'
-                }`}
-              >
-                বাংলা
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`font-mono-tech rounded-full px-3 py-1 text-xs font-bold transition ${
-                  lang === 'en' ? 'bg-[#0B5D42] text-white' : 'text-[#3D554B]'
-                }`}
-              >
-                EN
-              </button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-full border border-line bg-muted p-1" role="group" aria-label="Language">
+              {(
+                [
+                  ['bn', 'বাংলা'],
+                  ['en', 'EN'],
+                ] as const
+              ).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setLang(code)}
+                  aria-pressed={lang === code}
+                  className={cx(
+                    'rounded-full px-2.5 py-0.5 text-xs font-medium transition',
+                    lang === code ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          </div>
-        </div>
-
-        {/* Preset Strip Bar */}
-        <div className="border-t border-[#DCE5DF] bg-[#EEF3EF]/80">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[#3D554B]">{t.preset_label}</span>
-              {presets.map((p) => {
-                const active = activePresetId === p.id
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => applyPreset(p)}
-                    className={`rounded-full border px-3.5 py-1 text-xs font-semibold transition ${
-                      active
-                        ? 'border-[#0B5D42] bg-[#0B5D42] text-white'
-                        : 'border-[#B8CAC0] bg-white text-[#0F231B] hover:border-[#0B5D42]'
-                    }`}
-                  >
-                    {lang === 'bn' ? p.name_bn : p.name_en}
-                  </button>
-                )
-              })}
-            </div>
-            <span className="hidden items-center gap-1.5 rounded-full bg-[#E3F4EC] px-3 py-1 text-[11px] font-semibold text-[#0B5D42] xl:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0B5D42]" />
-              {t.verified_badge}
-            </span>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t.theme_light : t.theme_dark}
+              title={theme === 'dark' ? t.theme_light : t.theme_dark}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-muted text-ink-2 transition hover:text-ink"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8">
-        {activeTab === 'formulation' && (
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {SECTIONS[audience].length > 1 && (
+          <div role="tablist" className="mb-6 flex gap-6 overflow-x-auto border-b border-line">
+            {SECTIONS[audience].map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="tab"
+                aria-selected={s === section}
+                onClick={() => goSection(s)}
+                className={cx(
+                  '-mb-px border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap transition',
+                  s === section ? 'border-brand text-ink' : 'border-transparent text-ink-3 hover:text-ink'
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  {audience === 'biz' && FLOW.includes(s) && (
+                    <NumberBadge n={FLOW.indexOf(s) + 1} lang={lang} size="sm" tone={s === section ? 'solid' : 'soft'} />
+                  )}
+                  {t[`sec_${s}`]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {audience !== 'home' && <p className="-mt-3 mb-5 text-xs text-ink-3">{t.pro_note}</p>}
+
+        <PageHeader title={t[`page_${section}_title`]} subtitle={t[`page_${section}_sub`]} right={pageRight} />
+
+        {(section === 'plan' || section === 'shopping') && (
+          <MealPlanner
+            lang={lang}
+            ingredients={plantIngs}
+            baselines={baselines}
+            view={section}
+            storageKey={CONSUMER_KEY}
+            onNavigate={(v) => goSection(v)}
+          />
+        )}
+        {section === 'guide' && <FoodGuide lang={lang} ingredients={plantIngs} />}
+        {section === 'client' && <ClientsPanel lang={lang} ingredients={plantIngs} baselines={baselines} />}
+        {section === 'canteen' && (
+          <MealPlanner
+            lang={lang}
+            ingredients={plantIngs}
+            baselines={baselines}
+            view="all"
+            storageKey="sampurna.canteen.v1"
+            institution
+            expert
+          />
+        )}
+        {isRecipePage && (
           <FormulationLab
             lang={lang}
+            variant={section === 'recipe' ? 'nutrition' : 'business'}
             req={req}
-            setReq={setReq}
+            setReq={editReq}
             result={optResult}
             pareto={pareto}
             ingredients={plantIngs}
-            loading={optLoading}
-            onRunOptimize={runOptimize}
             onSelectParetoPoint={handleSelectPareto}
           />
         )}
-        {activeTab === 'molecular' && <MolecularLab lang={lang} result={optResult} />}
-        {activeTab === 'agents' && (
-          <AgentCopilot
-            lang={lang}
-            presets={presets}
-            agentResult={agentResult}
-            loading={agentLoading}
-            onRunAgent={handleRunAgent}
-          />
-        )}
-        {activeTab === 'economics' && (
+        {section === 'foods' && <FoodDatabase lang={lang} plantIngredients={plantIngs} baselines={baselines} />}
+        {section === 'scale' && (
           <EconomicsReport
             lang={lang}
             result={optResult}
@@ -288,10 +393,40 @@ export function App() {
             onRecalculateEconomics={handleRecalcEcon}
           />
         )}
-        {activeTab === 'provenance' && (
-          <ProvenanceView lang={lang} plantIngredients={plantIngs} baselines={baselines} />
+        {audience === 'biz' && FLOW.includes(section) && (
+          <div className="no-print mt-8 flex justify-between">
+            {section === 'scale' ? (
+              <button type="button" className={btn.secondary} onClick={() => goSection('product')}>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {t.sec_product}
+              </button>
+            ) : (
+              <span />
+            )}
+            {section === 'product' && (
+              <button type="button" className={btn.primary} onClick={() => goSection('scale')} disabled={!optResult?.feasible}>
+                {t.next_production}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
+        {section === 'taste' && <MolecularLab lang={lang} result={optResult} />}
+        {section === 'ai' && (
+          <AgentCopilot
+            lang={lang}
+            presets={presets}
+            agentResult={agentResult}
+            loading={agentLoading}
+            onRunAgent={handleRunAgent}
+            aiConfigured={!!health?.ai_foundry.configured}
+          />
         )}
       </main>
+
+      <footer className="border-t border-line">
+        <div className="mx-auto max-w-7xl px-4 py-5 text-xs text-ink-3 sm:px-6">{t.footer_data}</div>
+      </footer>
     </div>
   )
 }

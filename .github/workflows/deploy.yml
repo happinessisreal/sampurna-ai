@@ -56,6 +56,7 @@ jobs:
       ACR_LOGIN_SERVER: ${{ vars.ACR_LOGIN_SERVER }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       CONTAINER_APP: ${{ vars.AZURE_CONTAINER_APP }}
+      HAS_AI_KEY: ${{ secrets.OPENCODE_API_KEY != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -84,13 +85,30 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Update Azure Container App (preserves secrets & env vars)
+      - name: Store AI key as a Container App secret (DeepSeek via OpenCode Go)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        if: env.HAS_AI_KEY == 'true'
         run: |
           az config set extension.use_dynamic_install=yes_without_prompt
+          az containerapp secret set \
+            --name "$CONTAINER_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secrets opencode-api-key="$OPENCODE_API_KEY" \
+            --output none
+
+      - name: Update Azure Container App (preserves other secrets & env vars)
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          EXTRA_ENV=""
+          if [ "$HAS_AI_KEY" = "true" ]; then
+            EXTRA_ENV="OPENCODE_API_KEY=secretref:opencode-api-key AI_PROVIDER=opencode OPENCODE_MODEL=deepseek-v4-pro OPENCODE_FAST_MODEL=deepseek-v4.1-flash"
+          fi
           az containerapp update \
             --name "$CONTAINER_APP" \
             --resource-group "$RESOURCE_GROUP" \
-            --image "$ACR_LOGIN_SERVER/sampurna-ai:${{ github.sha }}"
+            --image "$ACR_LOGIN_SERVER/sampurna-ai:${{ github.sha }}" \
+            ${EXTRA_ENV:+--set-env-vars $EXTRA_ENV}
 
       - name: Verify live HTTPS health endpoint
         run: |

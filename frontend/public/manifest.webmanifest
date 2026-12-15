@@ -1,0 +1,11 @@
+{
+  "name": "Sampurna — Healthy meals on a budget",
+  "short_name": "Sampurna",
+  "description": "Affordable complete-protein meal plans and shopping lists for Bangladeshi families.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F3",
+  "theme_color": "#047857",
+  "lang": "bn",
+  "icons": [{ "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

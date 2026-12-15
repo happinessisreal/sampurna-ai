@@ -1,5 +1,12 @@
 export type Lang = 'bn' | 'en'
-export type TabId = 'formulation' | 'molecular' | 'agents' | 'economics' | 'provenance'
+export type Audience = 'home' | 'nutri' | 'biz'
+export type Section =
+  | 'plan'
+  | 'shopping'
+  | 'guide'
+  | 'client'
+  | 'canteen'
+  | 'recipe' | 'foods' | 'product' | 'scale' | 'taste' | 'ai'
 export type OptimizationMode = 'cheapest' | 'greenest' | 'most_complete' | 'balanced' | 'meat_analogue'
 export type ScoringStandard = 'fao_2013_diaas' | 'who_2007_pdcaas'
 export type PriceTier = 'open_market' | 'tcb_subsidized'

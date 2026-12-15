@@ -31,7 +31,7 @@ def clear_llm_cache() -> None:
 
 @dataclass
 class FoundryStatus:
-    provider: str  # "nebius" | "gemini" | "anthropic" | "openai_compatible" | "deterministic"
+    provider: str  # "opencode" | "nebius" | "gemini" | "anthropic" | "openai_compatible" | "deterministic"
     configured: bool
     model: str
     fast_model: str
@@ -62,6 +62,18 @@ def get_foundry_status() -> FoundryStatus:
     fast_model = os.getenv("AZURE_FOUNDRY_FAST_MODEL", "claude-haiku-5-5").strip()
     vision_model = os.getenv("AZURE_FOUNDRY_VISION_MODEL", model).strip()
 
+    # OpenCode Go (DeepSeek and others, OpenAI-compatible). Key: OPENCODE_API_KEY.
+    opencode_key = os.getenv("OPENCODE_API_KEY", "").strip()
+    if opencode_key and provider in ("", "opencode", "deepseek"):
+        oc_model = os.getenv("OPENCODE_MODEL", "deepseek-v4-pro").strip()
+        return FoundryStatus(
+            provider="opencode",
+            configured=True,
+            model=oc_model,
+            fast_model=os.getenv("OPENCODE_FAST_MODEL", "deepseek-v4.1-flash").strip(),
+            vision_model=os.getenv("OPENCODE_VISION_MODEL", oc_model).strip(),
+            resource=os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/zen/go/v1/").strip(),
+        )
     if nebius_key and provider in ("", "nebius"):
         return FoundryStatus(
             provider="nebius",
@@ -193,6 +205,9 @@ def _build_openai_messages(
     ]
 
 
+_OPENCODE_SESSION = f"sampurna-{os.getpid()}-{int(time.time())}"
+
+
 def _call_nebius_json(
     status: FoundryStatus,
     target_model: str,
@@ -215,12 +230,17 @@ def _call_nebius_json(
             return cached, target_model
 
     token_cap = _compute_token_cap(max_tokens, use_fast=use_fast, has_image=image_bytes is not None)
-    client = OpenAI(
-        api_key=os.getenv("NEBIUS_API_KEY", "").strip(),
-        base_url=status.resource or "https://api.tokenfactory.nebius.com/v1/",
-        timeout=120.0,
-        max_retries=0,
-    )
+    is_opencode = status.provider == "opencode"
+    client_kwargs: dict[str, Any] = {
+        "api_key": os.getenv("OPENCODE_API_KEY" if is_opencode else "NEBIUS_API_KEY", "").strip(),
+        "base_url": status.resource or "https://api.tokenfactory.nebius.com/v1/",
+        "timeout": 120.0,
+        "max_retries": 0,
+    }
+    if is_opencode:
+        # OpenCode Go routes requests by session; one id per server process is enough.
+        client_kwargs["default_headers"] = {"x-opencode-session": _OPENCODE_SESSION}
+    client = OpenAI(**client_kwargs)
     messages = _build_openai_messages(system_prompt, user_prompt, image_bytes, image_mime)
     kwargs: dict[str, Any] = {
         "model": target_model,
@@ -346,7 +366,7 @@ def call_foundry_json(
     target_model = status.vision_model if image_bytes else (status.fast_model if use_fast else status.model)
 
     try:
-        if status.provider == "nebius":
+        if status.provider in ("nebius", "opencode"):
             return _call_nebius_json(
                 status,
                 target_model,
