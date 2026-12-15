@@ -102,7 +102,7 @@ jobs:
           az config set extension.use_dynamic_install=yes_without_prompt
           EXTRA_ENV=""
           if [ "$HAS_AI_KEY" = "true" ]; then
-            EXTRA_ENV="OPENCODE_API_KEY=secretref:opencode-api-key AI_PROVIDER=opencode OPENCODE_MODEL=deepseek-v4-pro OPENCODE_FAST_MODEL=deepseek-v4.1-flash"
+            EXTRA_ENV="OPENCODE_API_KEY=secretref:opencode-api-key AI_PROVIDER=opencode OPENCODE_MODEL=muse-ember-1.1-free OPENCODE_FAST_MODEL=muse-ember-1.1-free"
           fi
           az containerapp update \
             --name "$CONTAINER_APP" \

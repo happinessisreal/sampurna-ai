@@ -65,12 +65,12 @@ def get_foundry_status() -> FoundryStatus:
     # OpenCode Go (DeepSeek and others, OpenAI-compatible). Key: OPENCODE_API_KEY.
     opencode_key = os.getenv("OPENCODE_API_KEY", "").strip()
     if opencode_key and provider in ("", "opencode", "deepseek"):
-        oc_model = os.getenv("OPENCODE_MODEL", "deepseek-v4-pro").strip()
+        oc_model = os.getenv("OPENCODE_MODEL", "muse-ember-1.1-free").strip()
         return FoundryStatus(
             provider="opencode",
             configured=True,
             model=oc_model,
-            fast_model=os.getenv("OPENCODE_FAST_MODEL", "deepseek-v4.1-flash").strip(),
+            fast_model=os.getenv("OPENCODE_FAST_MODEL", "muse-ember-1.1-free").strip(),
             vision_model=os.getenv("OPENCODE_VISION_MODEL", oc_model).strip(),
             resource=os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/zen/go/v1/").strip(),
         )

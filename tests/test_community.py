@@ -57,11 +57,11 @@ def test_sms_reply_in_bangla():
     assert "লিখুন" in client.post("/api/sms/plan", json={"text": "hello"}).json()["reply"]
 
 
-def test_opencode_deepseek_provider_selected(monkeypatch):
+def test_opencode_provider_selected(monkeypatch):
     from backend.agent.llm_client import get_foundry_status
 
     monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
     monkeypatch.setenv("AI_PROVIDER", "opencode")
     st = get_foundry_status()
     assert st.provider == "opencode" and st.configured
-    assert st.model == "deepseek-v4-pro" and st.resource.startswith("https://opencode.ai/zen/go/")
+    assert st.model == "muse-ember-1.1-free" and st.resource.startswith("https://opencode.ai/zen/go/")
