@@ -1,24 +1,49 @@
-# Sampurna AI — Product & Architecture Overview
+# Sampurna AI — Product Overview
 
 ## 1. Identity
-- **Product Name:** **Sampurna AI** (*সম্পূর্ণা AI*)
-- **Summary:** A zero-hallucination molecular and Pareto AI formulation platform that turns affordable Bangladeshi crops, mushrooms, and jackfruit by-products into complete, meat-like plant proteins at 69% lower cost and 92% lower carbon than chicken.
-- **Localization:** Full **Bangla-primary (`বাংলা`)** web experience with an instant **`বাংলা | EN`** toggle.
+- **Name:** Sampurna AI (*সম্পূর্ণা AI*, "complete").
+- **Promise:** *Making complete, affordable nutrition accessible through science and AI.*
+- **Primary product:** a Bangla-first **Protein Advisor** for families and students in Bangladesh. It answers: *How much protein does my family need? What is the cheapest way to get it from local food? What do I buy this week?*
+- **Same engine, professional tools:** nutritionists (client plans), canteens and schools (menus for hundreds), and food makers (an AI formulation lab for affordable plant-protein products).
 
-## 2. Problem & Target Users
-Bangladesh ranks near the bottom globally in quality animal-protein intake (**~186th out of 189 countries**, at **~4.5–5 kg of meat/person/year** or **~12 g/day**) because edible broiler chicken costs `৳32.08` and beef `৳73.17` per 20 g protein (emitting `931 g – 9,705 g CO₂e`). Families rely on the cereal "rice trap", where single staples are incomplete proteins (red lentil is sulfur-amino-acid limited at `0.610` FAO DIAAS; white rice is lysine limited at `0.623`)—contributing to **~24% child stunting** and **>40% anemia** among women and RMG garment workers. Meanwhile, local food processors (PRAN, ACI, cloud kitchens) and factory canteens lack accessible R&D tools to solve legume *hexanal* beany off-notes and fibrous texture without expensive lab trial-and-error.
+## 2. Problem
+Quality protein is expensive: 20 g of protein costs ৳32 from chicken, ৳40 from eggs and ৳73 from beef. Families fill up on rice and dal, and each of those is incomplete on its own. The result is widespread stunting and anaemia. The fix is not only "eat more meat": the right *combinations* of cheap local foods (rice + dal, atta + chola, a handful of soya) give good-to-complete protein for about ৳7–15 per serving. People simply do not know which ones, in what amounts, or what it will cost.
 
-## 3. AI-Native System Architecture
-1. **3D Pareto & SciPy HiGHS LP Optimizer (`backend/core/optimizer.py`):** Optimizes across 14 locally available ingredients and 9 indispensable amino acids (`FAO 2013 DIAAS` & `WHO 2007 PDCAAS`), generating 15–20 non-dominated Cost × Carbon × Quality blends with allergen and TCB-subsidized pricing controls.
-2. **PubChem Molecular Flavor-Bridge Engine (`backend/core/chemistry.py`):** Maps volatile off-notes (*Hexanal* CID `6184`) against fungal umami (*L-Glutamic Acid* CID `33032` + *5'-GMP* CID `135398631`) and Maillard precursors (*L-Cysteine* CID `5862` + *D-Xylose* CID `135191`).
-3. **4-Agent Collaborative R&D Copilot (`backend/agent/orchestrator.py`):**
-   - *Agent 1 (Formulation Strategist)* parses Bangla/EN briefs into LP constraints.
-   - *Agent 2 (Molecular Chemist)* combines PubChem chemistry with TF-IDF RAG over **10 real open-access PMC/FAO/Science papers**.
-   - *Agent 3 (Bilingual Culinary & Process Engineer)* outputs exact gram-locked EN/BN recipes + 1,000 kg batch processing flows.
-   - *Agent 4 (Responsible-AI Verification Auditor)* programmatically verifies every quoted number, attaches allergen labels, and separates *Verified Computed* figures from *AI Hypotheses* needing wet-lab testing.
-4. **Multimodal Prototype Vision Inspector + Live MCP Server (`backend/mcp_server.py`):** Inspects cooked prototype photos for Maillard browning/texture and exposes all 5 core tools via standard Model Context Protocol (`sampurna-formulation-mcp`).
+## 3. Users and value
 
-## 4. Measurable Impact & Business Model
-- **Verified Prototype Output (*Dhaka Sampurna Plant-Protein Keema*, 20 g complete protein):** `55.1 g` dry blend (`50%` Soy TVP, `27.3%` Chickpea, `10%` Oyster Mushroom, `7.7%` Red Lentil, `5%` Green Jackfruit Fiber) delivering **`FAO DIAAS 1.000`** at **`৳9.86`** (**−69.3% cost** vs. edible chicken) and **`73.9 g CO₂e`** (**−92.1% GHG** vs. chicken, **−99.2%** vs. beef).
-- **Business Model & Scale:** B2B R&D formulation SaaS (`৳75,000/mo`) + institutional premix licensing for Bangladesh's 4M-worker RMG canteens (a single 10,000-worker canteen saves **৳5.13 crore/year** and avoids **2,133 tonnes CO₂e/year**).
-- **Next-Phase Roadmap:** Real Dhaka bazaar sourcing, 20-person blind hedonic sensory trials closing the loop into the optimizer, live PubChem/USDA API enrichment, and B2B pilot deployments.
+| User | Need | What Sampurna gives them |
+|---|---|---|
+| Family (main user) | Feed everyone well on a fixed budget | Protein need per person, the cheapest complete-protein dishes, a weekly menu, a money check and a shopping list |
+| Student / living alone | Eat well on ৳300–700 a week, often in a mess | The same Advisor with a "just me" path and small-budget amounts |
+| Nutritionist | Fast, accurate plans for clients, adjusted for weight and conditions | Client planner with exact needs, condition rules and printable plans |
+| Canteen / school | Cheaper menus at scale, proof of impact for donors | Head-count planner, purchase order, cost per person, impact vs. chicken |
+| Food maker | Affordable, complete, tasty plant-protein products | Formulation lab: LP/Pareto recipe design, taste chemistry, scale-up economics, AI R&D copilot |
+
+## 4. The three first features
+1. **Protein Advisor.** Four questions, one per screen: who eats, budget and meals, TCB or shop prices, allergies and eggs/fish. The answer is receipt-style: daily need, the cheapest complete-protein dish, a budget check, then next steps.
+2. **Affordable food combinations with transparent nutrition.** Eight familiar dishes per 20 g protein, each showing cost, FAO protein quality (alone vs. together), the smallest add-on to make it complete, a full nutrition label, the source of each number, and the chicken price for comparison.
+3. **Weekly meal plan and shopping list.** A dish for each day within budget, what each person gets, how to cook it, and a shopping list you can print, read aloud, share or adjust to local prices.
+
+## 5. Experience principles
+The design follows apps that already work for millions of Bangladeshis: the bKash home grid and confirmation screens, and the NBR e-Return step-by-step wizard.
+- Bangla first, plain words, no science on the first screen.
+- One task per tile; one question per screen with progress; big tap targets.
+- Receipt-style answers with a clear next step.
+- Science on request: every figure links to *How we calculate*.
+- Works on cheap phones and poor connections: PWA, offline answers, read-aloud lists.
+
+## 6. Trust
+- Every number comes from a deterministic engine: WHO/FAO needs, FAO 2013 DIAAS, USDA FDC nutrients, Dhaka/TCB prices and linear programming. The same inputs always give the same answer.
+- AI only explains and answers questions, using the engine's tools. It cannot invent numbers, and the app still works without it.
+- Each food is marked *verified* or *estimate*. Price dates are shown, and users can enter and share local prices.
+- General guidance, not medical advice. Nutritionist review is part of the pilot.
+
+## 7. Business model (to validate in the pilot)
+- **B2C:** free for households. Reach grows through shareable plans, QR codes and SMS.
+- **B2B2C:** nutritionists and health partners use client tools. A partner tier can come after the pilot.
+- **B2B:** canteen menu and procurement planning as a service; formulation-lab subscriptions and product co-development with food makers.
+
+## 8. Roadmap
+1. **Now:** pilot with 50–100 households, 5–10 nutritionists and 1–2 canteens (see [PILOT_PLAN.md](PILOT_PLAN.md)).
+2. **Next:** fix what the pilot finds. Move more foods to *verified* using the INFS Bangladesh food table. Add regional prices and SMS/WhatsApp.
+3. **Later:** partner products from food makers appear as "combos" families can buy; canteen pilots become paid contracts.

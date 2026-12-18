@@ -1,9 +1,15 @@
 export type Lang = 'bn' | 'en'
 export type Audience = 'home' | 'nutri' | 'biz'
 export type Section =
+  | 'home'
+  | 'advisor'
   | 'plan'
   | 'shopping'
+  | 'combos'
   | 'guide'
+  | 'ask'
+  | 'trust'
+  | 'pilot'
   | 'client'
   | 'canteen'
   | 'recipe' | 'foods' | 'product' | 'scale' | 'taste' | 'ai'
@@ -349,4 +355,80 @@ export interface McpManifest {
     description: string
     args: string[]
   }>
+}
+
+/* ---------- Affordable food combinations (/api/combos) ---------- */
+
+export type QualityBand = 'excellent' | 'good' | 'low'
+
+export interface ComboQuality {
+  score: number
+  pct: number
+  band: QualityBand
+  limiting_en: string
+  limiting_bn: string
+}
+
+export interface ComboLabel {
+  mass_g: number
+  protein_g: number
+  kcal: number
+  carbs_g: number
+  fat_g: number
+  fibre_g: number
+  iron_mg: number
+  zinc_mg: number
+  cost_bdt: number
+  co2e_g: number
+}
+
+export interface ComboItem {
+  id: string
+  name: string
+  name_bn: string
+  grams: number
+  protein_g: number
+  cost_bdt: number
+  price_bdt_per_kg: number
+  verified: boolean
+  source_nutrition: string
+  source_price: string
+}
+
+export interface Combo {
+  id: string
+  emoji: string
+  dish_en: string
+  dish_bn: string
+  why_en: string
+  why_bn: string
+  ratio: Record<string, number>
+  quality: ComboQuality
+  label: ComboLabel
+  items: ComboItem[]
+  allergens: string[]
+  alone: Array<ComboQuality & { id: string; cost_bdt: number }>
+  booster: null | {
+    id: string
+    name: string
+    name_bn: string
+    grams: number
+    eggs: number | null
+    cost_bdt: number
+    quality: ComboQuality
+    label: ComboLabel
+    items: ComboItem[]
+    allergens: string[]
+  }
+  chicken_cost_bdt: number
+  saving_vs_chicken_pct: number | null
+}
+
+export interface CombosResponse {
+  price_tier: PriceTier
+  protein_g: number
+  standard: ScoringStandard
+  bands: { excellent: number; good: number }
+  animal: Array<{ id: string; name: string; name_bn: string; grams: number; cost_bdt: number }>
+  combos: Combo[]
 }

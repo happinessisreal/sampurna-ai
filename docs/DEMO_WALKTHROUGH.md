@@ -1,34 +1,35 @@
-# Sampurna AI — 3-Minute Product Walkthrough Script
-**Style:** Accessible to non-technical business reviewers while showcasing credible food-science and AI engineering depth (short sentences, zero third-party brand names).
+# Sampurna AI — 3-Minute Walkthrough
+
+**Style:** lead with a family's experience and keep the science one tap away. Short sentences, Bangla view on screen, no third-party brand names in the voiceover.
 
 ---
 
-### [0:00 – 0:35] 1. Hook, Health Crisis & The Amino Acid Gap
-- **Visual:** Open on the main dashboard (`বাংলা` view) pointing at the cost and carbon comparison bars (`Broiler Chicken ৳32.08`, `Beef ৳73.17`, `Red Lentil 0.61 DIAAS`).
+### [0:00 – 0:25] 1. The problem
+- **Visual:** the home screen (`বাংলা`): green summary card, grid of service icons.
 - **Voiceover:**
-  > "Bangladesh has one of the lowest protein intakes in the world. The average person eats just 12 grams of meat a day. That is under 5 kilograms a year—186th out of 189 countries. Why? Because 20 grams of chicken protein costs 32 Taka. Beef costs 73 Taka. So families survive on white rice and dal. Scientists call this the rice trap. Under the United Nations DIAAS protein quality standard, a complete protein scores 1.00. White rice and lentils score only 0.61. Rice lacks the essential amino acid lysine. Lentils lack sulfur amino acids like methionine. Without all nine amino acids, the body cannot build muscle or absorb iron properly. That is why 24 percent of Bangladeshi children are stunted. And over 40 percent of women and garment workers suffer from anemia. Meet **Sampurna AI**—our molecular food formulation platform."
+  > "In Bangladesh, 20 grams of protein from chicken costs 32 taka. From beef, 73. So families live on rice and dal. On their own, each gives incomplete protein. That is one reason a quarter of our children are stunted. Sampurna makes complete, affordable nutrition simple for every family."
 
-### [0:35 – 1:15] 2. Linear Programming & Pareto Optimization (Complete Protein for 9.86 Taka)
-- **Visual:** Click preset **`ঢাকা সাশ্রয়ী কিমা`** (*Dhaka Budget Keema*). Toggle **`বাংলা | EN`**. Click two dots on the Pareto trade-off chart, point to all 9 amino acid bars crossing 100%, and toggle the allergen filter.
+### [0:25 – 1:20] 2. The Protein Advisor
+- **Visual:** tap **শুরু করুন**. Step 1: tap **আমার পরিবার**. Step 2: + / − for 2 adults and 2 children, and the daily need updates to 150 g. Step 3: tap **৳১,০০০**, then **TCB: না**. Step 4: no allergies, then **পরামর্শ দেখুন**.
 - **Voiceover:**
-  > "Sampurna AI uses mathematical linear programming to turn local crops into complete protein. It works in both Bangla and English. Our solver analyzes 14 local ingredients across nine digestible amino acids, iron, zinc, market price, and carbon footprint. This chart maps the Pareto frontier—every optimal trade-off between cost, carbon, and nutrition. Look at our Dhaka Plant-Protein Keema. Just 55.1 grams delivers 20 grams of complete protein with a full 1.00 quality score. Yet it costs only **9.86 Taka** and emits **73.9 grams of CO₂**. That is **69 percent cheaper** than chicken and **92 percent lower carbon**."
+  > "Four questions, one per screen, as easy as sending money on a phone. Who eats at home? How much can you spend this week? Do you buy from TCB? Anything to avoid? … Here is the answer. This family needs 150 grams of protein a day. The cheapest complete-protein dish is soya keema at about 4 taka a serving, a fifth of the price of chicken. And a healthy week fits their budget, with money left over for variety."
 
-### [1:15 – 1:45] 3. Molecular Flavor Chemistry & Computer Vision Lab
-- **Visual:** Switch to **`অণু ও স্বাদ` (`Molecular & Vision`)** tab. Point to the Hexanal risk gauge and Umami Synergy score, then click **"Test Sample: Keema"** in the Vision Inspector.
+### [1:20 – 1:55] 3. Affordable local combinations, with the science shown
+- **Visual:** open **সাশ্রয়ী জোড়া**. Point at the khichuri card: *rice alone 62%, dal alone 61%, together 95%*. Then *add 11 g soya chunks → 100%, ৳9.63*. Open **পুষ্টি তথ্য ও উৎস** to show the nutrition label and sources.
 - **Voiceover:**
-  > "Nutrition means nothing if consumers dislike the taste. Raw legumes contain an enzyme that produces hexanal—the molecule behind grassy, beany odors. Our Molecular Lab models these flavor compounds directly. By pairing legumes with 10 percent local oyster mushroom, natural glutamic acid and nucleotides bind to taste receptors and mask that beany off-note. Green jackfruit adds meat-like fibrous texture. And our computer vision inspector analyzes photos of cooked samples to score Maillard browning and surface grain."
+  > "Why does it work? Dal is short of one protein building block and rice of another. Together they fill each other's gaps. Sampurna shows this for dishes families already cook. Khichuri reaches 95 percent. Add a handful of soya chunks and it is complete, and cheaper. Every number has its nutrition label and its source."
 
-### [1:45 – 2:15] 4. 4-Agent R&D Copilot with Zero-Hallucination Verification
-- **Visual:** Switch to **`৪-এজেন্ট ল্যাব` (`4-Agent Copilot`)**. Click a sample Bangla prompt and hit **`৪-এজেন্ট চালান` (`Run 4 Agents`)**. Show the 4 agent trace steps, the gram-locked Bangla recipe on the left, and the amber wet-lab validation box on the right.
+### [1:55 – 2:25] 4. Weekly menu and shopping list
+- **Visual:** **সাপ্তাহিক মেনু**: the 7-day dishes, the money check, "what each person gets". Then **বাজারের তালিকা**: tick "আছে" for rice, change the dal price, tap **শুনুন** (read aloud), and show the QR share.
 - **Voiceover:**
-  > "Developing a new food product normally takes months of lab trial and error. Our 4-Agent AI Copilot generates a scientifically verified prototype in seconds. You type a product brief in Bangla or English. Agent 1 translates your brief into mathematical constraints. Agent 2 retrieves peer-reviewed food-science papers. Agent 3 writes a consumer recipe and a 1,000-kilogram factory process locked strictly to our solver's gram weights. Finally, Agent 4 audits every number—so the AI can never hallucinate nutrition or price claims."
+  > "Then a menu for the week, and a shopping list with amounts and costs. Already have rice at home? Tick it. Different price at your shop? Change it, and everything updates. It can even read the list aloud."
 
-### [2:15 – 2:40] 5. B2B Business Model & Garment Canteen Scale
-- **Visual:** Click **`ব্যবসা ও রিপোর্ট` (`Economics & Report`)**. Slide daily servings to `10,000`. Highlight **৳5.13 Crore/yr** savings & **2,133 tonnes CO₂e avoided**, click **Download `.md`**, and briefly show the 5 API tools in **`ডাটা ও MCP`**.
+### [2:25 – 2:45] 5. Trust and the pilot
+- **Visual:** **কীভাবে হিসাব করি**: the six steps, verified vs. estimate, "What AI does and does not do". Then **পাইলটে যোগ দিন**: progress toward 50–100 households, 5–10 nutritionists, 1–2 canteens.
 - **Voiceover:**
-  > "Our business model combines B2B formulation software for food manufacturers with institutional premix licensing. Look at one garment factory feeding 10,000 workers daily. Switching to Sampurna's fortified premixes gives every worker complete protein and bioavailable iron. At the same time, that single factory saves **5.13 Crore Taka** and **2,133 tonnes of CO₂** every year. Managers can export a cited Impact Report in one click."
+  > "Every number comes from a calculator built on WHO and FAO standards, not from AI guesses. AI only explains. And we are now testing with families, students, nutritionists and canteens."
 
-### [2:40 – 2:50] 6. Closing CTA
-- **Visual:** Return to the main dashboard (`বাংলা` view).
+### [2:45 – 3:00] 6. Same engine for professionals
+- **Visual:** tap **পেশাদার**: the nutritionist client plan, then **ক্যান্টিন ও ব্যবসা** with the canteen planner and the formulation lab.
 - **Voiceover:**
-  > "We are building from Bangladesh to end protein malnutrition through food science and AI. Try Sampurna AI live at our public link today. Thank you!"
+  > "The same engine helps nutritionists plan for clients, canteens feed hundreds of workers, and food makers design affordable protein products. Sampurna: complete, affordable nutrition, through science and AI."

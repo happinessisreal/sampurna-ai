@@ -9,6 +9,9 @@ Stores data in a single SQLite file (``data/sampurna.db`` or ``$SAMPURNA_DB``):
 * price freshness            – GET /api/prices/meta
 * SMS / WhatsApp text parser – POST /api/sms/plan (returns the reply text; sending
   messages needs a gateway account and is not implemented here)
+* pilot programme           – POST /api/pilot/signup, POST /api/pilot/checkin,
+  GET /api/pilot/summary (counts only), GET /api/pilot/signups (team only: needs the
+  X-Admin-Token header to match $PILOT_ADMIN_TOKEN; switched off when that is unset)
 
 No accounts or logins yet: this is for small pilots. Do not store personal health data
 beyond what the pilot consent form covers.
@@ -28,7 +31,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.core.data import DATA_DIR, load_ingredients
@@ -51,6 +54,14 @@ CREATE TABLE IF NOT EXISTS price_reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL,
   ingredient_id TEXT NOT NULL, price REAL NOT NULL, place TEXT
 );
+CREATE TABLE IF NOT EXISTS pilot_signups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, role TEXT NOT NULL,
+  name TEXT, contact TEXT NOT NULL, area TEXT, household_size INTEGER, note TEXT, lang TEXT
+);
+CREATE TABLE IF NOT EXISTS pilot_checkins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, role TEXT, ease INTEGER NOT NULL,
+  followed TEXT, affordable TEXT, comment TEXT, lang TEXT
+);
 CREATE TABLE IF NOT EXISTS clients (
   id TEXT PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL,
   name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', condition TEXT NOT NULL DEFAULT 'none',
@@ -60,7 +71,7 @@ CREATE TABLE IF NOT EXISTS clients (
 
 
 def db_path() -> Path:
-    return Path(os.environ.get("SAMPURNA_DB", DATA_DIR / "sampurna.db"))
+    return Path(os.environ.get("SAMPURNA_DB", "").strip() or DATA_DIR / "sampurna.db")
 
 
 @contextmanager
@@ -292,3 +303,93 @@ def sms_plan(body: SmsIn) -> dict[str, str]:
     lines = [f"{_FOOD_BN.get(i['id'], i['name'])}: {round(i['grams'] * meals / 1000, 1)} কেজি" for i in sc["items"]]
     ok = "টাকা যথেষ্ট" if cost <= money else f"আরও {round(cost - money)} টাকা লাগবে"
     return {"reply": f"৭ দিনের বাজার ({people} জন): " + ", ".join(lines) + f"। খরচ প্রায় {round(cost)} টাকা — {ok}।"}
+
+
+# ------------------------------------------------------------- pilot programme
+
+PilotRole = Literal["family", "student", "nutritionist", "canteen"]
+
+# First-step targets from the go-to-market plan (docs/PILOT_PLAN.md): (minimum, goal).
+PILOT_TARGETS: dict[str, tuple[int, int] | None] = {
+    "family": (50, 100),
+    "student": None,
+    "nutritionist": (5, 10),
+    "canteen": (1, 2),
+}
+
+
+class PilotSignupIn(BaseModel):
+    role: PilotRole
+    contact: str = Field(min_length=5, max_length=80, description="Phone number or email")
+    name: str | None = Field(default=None, max_length=80)
+    area: str | None = Field(default=None, max_length=80)
+    household_size: int | None = Field(default=None, ge=1, le=50)
+    note: str | None = Field(default=None, max_length=500)
+    consent: bool
+    lang: Literal["bn", "en"] = "bn"
+
+
+class PilotCheckinIn(BaseModel):
+    ease: int = Field(ge=1, le=5, description="How easy the app was to use, 1-5")
+    followed: Literal["yes", "partly", "no"] | None = None
+    affordable: Literal["yes", "no"] | None = None
+    comment: str | None = Field(default=None, max_length=500)
+    role: PilotRole | None = None
+    lang: Literal["bn", "en"] = "bn"
+
+
+@router.post("/pilot/signup")
+def pilot_signup(body: PilotSignupIn) -> dict[str, bool]:
+    if not body.consent:
+        raise HTTPException(400, "Consent is needed to join the pilot")
+    with connect() as con:
+        con.execute(
+            "INSERT INTO pilot_signups (created, role, name, contact, area, household_size, note, lang) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (time.time(), body.role, body.name, body.contact.strip(), body.area, body.household_size, body.note, body.lang),
+        )
+    return {"ok": True}
+
+
+@router.post("/pilot/checkin")
+def pilot_checkin(body: PilotCheckinIn) -> dict[str, bool]:
+    with connect() as con:
+        con.execute(
+            "INSERT INTO pilot_checkins (created, role, ease, followed, affordable, comment, lang) VALUES (?,?,?,?,?,?,?)",
+            (time.time(), body.role, body.ease, body.followed, body.affordable, body.comment, body.lang),
+        )
+    return {"ok": True}
+
+
+@router.get("/pilot/summary")
+def pilot_summary() -> dict[str, Any]:
+    """Public progress of the pilot: counts and averages only, never names or contacts."""
+    with connect() as con:
+        roles = {r["role"]: r["n"] for r in con.execute("SELECT role, COUNT(*) n FROM pilot_signups GROUP BY role")}
+        ck = con.execute("SELECT COUNT(*) n, AVG(ease) ease FROM pilot_checkins").fetchone()
+        followed = {r["followed"]: r["n"] for r in con.execute(
+            "SELECT followed, COUNT(*) n FROM pilot_checkins WHERE followed IS NOT NULL GROUP BY followed")}
+        affordable = {r["affordable"]: r["n"] for r in con.execute(
+            "SELECT affordable, COUNT(*) n FROM pilot_checkins WHERE affordable IS NOT NULL GROUP BY affordable")}
+    return {
+        "signups": {role: roles.get(role, 0) for role in PILOT_TARGETS},
+        "targets": {role: list(t) if t else None for role, t in PILOT_TARGETS.items()},
+        "checkins": {
+            "count": ck["n"],
+            "avg_ease": round(ck["ease"], 2) if ck["ease"] is not None else None,
+            "followed": followed,
+            "affordable": affordable,
+        },
+    }
+
+
+@router.get("/pilot/signups")
+def pilot_signups(x_admin_token: str | None = Header(default=None)) -> list[dict[str, Any]]:
+    """Sign-ups with contact details, for the pilot team only."""
+    expected = os.environ.get("PILOT_ADMIN_TOKEN", "")
+    if not expected:
+        raise HTTPException(404, "Not enabled")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
+        raise HTTPException(403, "Forbidden")
+    with connect() as con:
+        return [dict(r) for r in con.execute("SELECT * FROM pilot_signups ORDER BY created DESC")]

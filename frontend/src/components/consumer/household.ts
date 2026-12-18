@@ -46,9 +46,9 @@ export const KINDS: Array<{ kind: MemberKind; one_en: string; en: string; bn: st
 ]
 
 /** Typical daily protein need (g) when the weight is not known. */
-const DEFAULT_NEED: Record<MemberKind, number> = { adult: 50, teen: 45, child: 25, older: 55, pregnant: 70 }
+export const DEFAULT_NEED: Record<MemberKind, number> = { adult: 50, teen: 45, child: 25, older: 55, pregnant: 70 }
 /** Grams of protein per kg of body weight per day (FAO/WHO 2007 safe levels, rounded). */
-const PER_KG: Record<MemberKind, number> = { adult: 0.8, teen: 0.85, child: 0.95, older: 1.0, pregnant: 1.1 }
+export const PER_KG: Record<MemberKind, number> = { adult: 0.8, teen: 0.85, child: 0.95, older: 1.0, pregnant: 1.1 }
 
 /** Extra daily protein in pregnancy by trimester (WHO/FAO 2007): +1, +10, +31 g. */
 const TRIMESTER_EXTRA: Partial<Record<Condition, number>> = { pregnancy_t1: 1, pregnancy_t2: 10, pregnancy_t3: 31 }
@@ -130,6 +130,34 @@ export function loadPlan(key: string): Plan {
 
 export const CONSUMER_KEY = 'sampurna.homePlan.v3'
 export const CLIENT_KEY = 'sampurna.clientPlan.v1'
+
+/** Protein Advisor answers that are not part of the plan itself. */
+export interface AdvisorState {
+  /** The person finished the Advisor at least once. */
+  done: boolean
+  /** A family, or one person (a student, someone living alone or in a mess). */
+  who: 'family' | 'self'
+}
+export const ADVISOR_KEY = 'sampurna.advisor.v1'
+
+export function loadAdvisor(): AdvisorState {
+  try {
+    const raw = localStorage.getItem(ADVISOR_KEY)
+    if (raw) return { done: false, who: 'family', ...(JSON.parse(raw) as Partial<AdvisorState>) }
+  } catch {
+    /* unreadable storage */
+  }
+  return { done: false, who: 'family' }
+}
+
+export function savePlanAndAdvisor(plan: Plan, advisor: AdvisorState) {
+  try {
+    localStorage.setItem(CONSUMER_KEY, JSON.stringify(plan))
+    localStorage.setItem(ADVISOR_KEY, JSON.stringify(advisor))
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 /** A familiar dish name for a recipe, from the foods it uses. */
 export function dishName(ids: string[], lang: 'bn' | 'en') {

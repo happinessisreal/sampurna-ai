@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { ArrowLeft, ArrowRight, Briefcase, House, Loader2, Moon, Stethoscope, Sun } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Briefcase,
+  CalendarDays,
+  ExternalLink,
+  House,
+  Loader2,
+  Moon,
+  Pencil,
+  ShoppingBasket,
+  Soup,
+  Sparkles,
+  Stethoscope,
+  Sun,
+} from 'lucide-react'
 import { api } from './api'
 import { AgentCopilot } from './components/AgentCopilot'
 import { EconomicsReport } from './components/EconomicsReport'
@@ -10,6 +25,12 @@ import { FoodGuide } from './components/consumer/FoodGuide'
 import { CONSUMER_KEY } from './components/consumer/household'
 import { MealPlanner } from './components/consumer/MealPlanner'
 import { MolecularLab } from './components/MolecularLab'
+import { AdvisorWizard } from './components/home/AdvisorWizard'
+import { AskAdvisor } from './components/home/AskAdvisor'
+import { FoodCombos } from './components/home/FoodCombos'
+import { HomeDashboard } from './components/home/HomeDashboard'
+import { HowWeCalculate } from './components/home/HowWeCalculate'
+import { PilotProgram } from './components/home/PilotProgram'
 import { NumberBadge, PageHeader, btn, cx, inputCls } from './components/ui'
 import { COPY } from './i18n'
 import { applyTheme, initialTheme, type Theme } from './theme'
@@ -53,12 +74,30 @@ const DEFAULT_REQ: OptimizeRequest = {
   economics: DEFAULT_ECON,
 }
 
+const REPO_URL = 'https://github.com/happinessisreal/sampurna-ai'
+
 /** Each audience has its own pages; the first one opens by default. */
 const SECTIONS: Record<Audience, Section[]> = {
-  home: ['plan', 'shopping', 'guide'],
+  home: ['home', 'advisor', 'plan', 'shopping', 'combos', 'guide', 'ask', 'trust', 'pilot'],
   nutri: ['client', 'recipe', 'foods'],
   biz: ['canteen', 'product', 'scale', 'taste', 'ai'],
 }
+/** Pages listed in the tab row (the rest open from the home screen and footer). */
+const TABS: Record<Audience, Section[]> = {
+  home: ['home', 'advisor', 'plan', 'shopping', 'combos', 'guide'],
+  nutri: SECTIONS.nutri,
+  biz: SECTIONS.biz,
+}
+/** Phone bottom bar for the family app, like a mobile banking app. */
+const BOTTOM_NAV: Array<{ id: Section; icon: typeof House }> = [
+  { id: 'home', icon: House },
+  { id: 'advisor', icon: Sparkles },
+  { id: 'plan', icon: CalendarDays },
+  { id: 'shopping', icon: ShoppingBasket },
+  { id: 'combos', icon: Soup },
+]
+/** Pages that draw their own heading. */
+const OWN_HEADER: Section[] = ['home', 'advisor']
 /** Business pages that form a numbered flow: build the recipe, then cost and report it. */
 const FLOW: Section[] = ['product', 'scale']
 const AUDIENCES: Array<{ id: Audience; icon: typeof House; param: string }> = [
@@ -70,6 +109,8 @@ const AUDIENCES: Array<{ id: Audience; icon: typeof House; param: string }> = [
 function initialRoute(): { audience: Audience; section: Section } {
   const q = new URLSearchParams(window.location.search)
   const audience = AUDIENCES.find((a) => a.param === q.get('view'))?.id ?? 'home'
+  // A shared plan link (?plan=ID) opens the weekly menu, which loads it.
+  if (audience === 'home' && q.get('plan')) return { audience, section: 'plan' }
 
   const sec = q.get('section') as Section | null
   return { audience, section: sec && SECTIONS[audience].includes(sec) ? sec : SECTIONS[audience][0] }
@@ -87,7 +128,7 @@ export function App() {
   })
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [route, setRoute] = useState(initialRoute)
-  const lastSection = useRef<Record<Audience, Section>>({ home: 'plan', nutri: 'client', biz: 'canteen' })
+  const lastSection = useRef<Record<Audience, Section>>({ home: 'home', nutri: 'client', biz: 'canteen' })
 
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
@@ -124,6 +165,8 @@ export function App() {
     const q = new URLSearchParams()
     if (audience !== 'home') q.set('view', AUDIENCES.find((a) => a.id === audience)!.param)
     if (section !== SECTIONS[audience][0]) q.set('section', section)
+    const plan = new URLSearchParams(window.location.search).get('plan')
+    if (plan) q.set('plan', plan) // kept until the planner has loaded it
     const qs = q.toString()
     window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname)
     window.scrollTo({ top: 0 })
@@ -136,6 +179,8 @@ export function App() {
   }
   const goAudience = (a: Audience) => setRoute({ audience: a, section: lastSection.current[a] })
   const goSection = (s: Section) => setRoute({ audience, section: s })
+  const goHome = (s: Section) => setRoute({ audience: 'home', section: s })
+  const goPro = (a: Audience, s: Section) => setRoute({ audience: a, section: s })
 
   // ---- Data ----
   useEffect(() => {
@@ -221,7 +266,13 @@ export function App() {
   const audienceLabel: Record<Audience, string> = { home: t.aud_home, nutri: t.aud_nutri, biz: t.aud_biz }
   const isRecipePage = section === 'recipe' || section === 'product'
 
-  const pageRight = isRecipePage ? (
+  const pageRight =
+    section === 'plan' ? (
+      <button type="button" className={btn.secondary} onClick={() => goSection('advisor')}>
+        <Pencil className="h-3.5 w-3.5" />
+        {t.edit_answers}
+      </button>
+    ) : isRecipePage ? (
     <div className="flex flex-wrap items-center gap-3">
       <span className="flex items-center gap-1.5 text-xs text-ink-3" aria-live="polite">
         {optLoading ? (
@@ -249,63 +300,86 @@ export function App() {
     </div>
   ) : undefined
 
+  const isHome = audience === 'home'
+  const proAudiences = AUDIENCES.filter((a) => a.id !== 'home')
+  const langToggle = (
+    <div className="flex items-center rounded-full border border-line bg-muted p-1" role="group" aria-label="Language">
+      {(
+        [
+          ['bn', 'বাংলা'],
+          ['en', 'EN'],
+        ] as const
+      ).map(([code, label]) => (
+        <button
+          key={code}
+          type="button"
+          onClick={() => setLang(code)}
+          aria-pressed={lang === code}
+          className={cx(
+            'rounded-full px-2.5 py-1 text-xs font-medium transition',
+            lang === code ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+  const proSwitch = (
+    <nav aria-label="Professional tools" className="flex w-full items-center gap-1 rounded-full border border-line bg-muted p-1 sm:w-auto">
+      {proAudiences.map(({ id, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => goAudience(id)}
+          aria-current={audience === id ? 'page' : undefined}
+          className={cx(
+            'flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition sm:flex-none',
+            audience === id ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
+          )}
+        >
+          <Icon className="h-3.5 w-3.5" />
+          {audienceLabel[id]}
+        </button>
+      ))}
+    </nav>
+  )
+
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
-          <button type="button" onClick={() => goAudience('home')} className="flex items-center gap-2.5 text-left">
-            <img src="/logo.svg" alt="" className="h-8 w-8 rounded-lg" />
+          <button type="button" onClick={() => goHome('home')} className="flex items-center gap-2.5 text-left">
+            <img src="/logo.svg" alt="" className="h-9 w-9 rounded-lg" />
             <span className="leading-tight">
-              <span className="block text-[15px] font-semibold tracking-tight text-ink">{t.brand}</span>
+              <span className="block text-base font-bold tracking-tight text-ink">{t.brand}</span>
               <span className="hidden text-xs text-ink-3 sm:block">{t.subbrand}</span>
             </span>
           </button>
 
-          <nav
-            aria-label="Audience"
-            className="order-last flex w-full items-center gap-1 rounded-full border border-line bg-muted p-1 sm:order-none sm:w-auto"
-          >
-            {AUDIENCES.map(({ id, icon: Icon }) => [
-              id === 'nutri' && <span key="divider" aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-line-strong" />,
-              <button
-                key={id}
-                type="button"
-                onClick={() => goAudience(id)}
-                aria-current={audience === id ? 'page' : undefined}
-                className={cx(
-                  'flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 font-medium transition sm:flex-none',
-                  id === 'home' ? 'px-4 text-sm' : 'px-3 text-[13px]',
-                  audience === id ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
-                )}
-              >
-                <Icon className={id === 'home' ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
-                {audienceLabel[id]}
-              </button>,
-            ])}
-          </nav>
+          {!isHome && <div className="order-last w-full sm:order-none sm:w-auto">{proSwitch}</div>}
 
           <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-full border border-line bg-muted p-1" role="group" aria-label="Language">
-              {(
-                [
-                  ['bn', 'বাংলা'],
-                  ['en', 'EN'],
-                ] as const
-              ).map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLang(code)}
-                  aria-pressed={lang === code}
-                  className={cx(
-                    'rounded-full px-2.5 py-0.5 text-xs font-medium transition',
-                    lang === code ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {isHome ? (
+              <button
+                type="button"
+                onClick={() => goAudience('nutri')}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-muted px-3 text-xs font-medium text-ink-2 transition hover:text-ink"
+              >
+                <Briefcase className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t.pro_entry}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => goHome(lastSection.current.home)}
+                className="flex h-8 items-center gap-1.5 rounded-full bg-brand-solid px-3 text-xs font-semibold text-on-brand transition hover:bg-brand-solid-hover"
+              >
+                <House className="h-3.5 w-3.5" />
+                {t.back_home}
+              </button>
+            )}
+            {langToggle}
             <button
               type="button"
               onClick={toggleTheme}
@@ -319,10 +393,10 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        {SECTIONS[audience].length > 1 && (
-          <div role="tablist" className="mb-6 flex gap-6 overflow-x-auto border-b border-line">
-            {SECTIONS[audience].map((s) => (
+      <main className={cx('mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8', isHome && 'pb-28 lg:pb-8')}>
+        {TABS[audience].length > 1 && (
+          <div role="tablist" className={cx('mb-6 gap-6 overflow-x-auto border-b border-line', isHome ? 'hidden lg:flex' : 'flex')}>
+            {TABS[audience].map((s) => (
               <button
                 key={s}
                 type="button"
@@ -344,10 +418,22 @@ export function App() {
             ))}
           </div>
         )}
-        {audience !== 'home' && <p className="-mt-3 mb-5 text-xs text-ink-3">{t.pro_note}</p>}
+        {!isHome && <p className="-mt-3 mb-5 text-xs text-ink-3">{t.pro_note}</p>}
 
-        <PageHeader title={t[`page_${section}_title`]} subtitle={t[`page_${section}_sub`]} right={pageRight} />
+        {!OWN_HEADER.includes(section) && (
+          <PageHeader title={t[`page_${section}_title`]} subtitle={t[`page_${section}_sub`]} right={pageRight} />
+        )}
 
+        {section === 'home' && <HomeDashboard lang={lang} onNavigate={goHome} onPro={goPro} />}
+        {section === 'advisor' && (
+          <AdvisorWizard lang={lang} ingredients={plantIngs} baselines={baselines} onNavigate={goHome} />
+        )}
+        {section === 'combos' && <FoodCombos lang={lang} onNavigate={goHome} />}
+        {section === 'ask' && <AskAdvisor lang={lang} onNavigate={goHome} />}
+        {section === 'trust' && (
+          <HowWeCalculate lang={lang} ingredients={plantIngs} baselines={baselines} onNavigate={goHome} />
+        )}
+        {section === 'pilot' && <PilotProgram lang={lang} />}
         {(section === 'plan' || section === 'shopping') && (
           <MealPlanner
             lang={lang}
@@ -356,6 +442,7 @@ export function App() {
             view={section}
             storageKey={CONSUMER_KEY}
             onNavigate={(v) => goSection(v)}
+            aboveNav
           />
         )}
         {section === 'guide' && <FoodGuide lang={lang} ingredients={plantIngs} />}
@@ -424,9 +511,51 @@ export function App() {
         )}
       </main>
 
-      <footer className="border-t border-line">
-        <div className="mx-auto max-w-7xl px-4 py-5 text-xs text-ink-3 sm:px-6">{t.footer_data}</div>
+      <footer className={cx('border-t border-line', isHome && 'pb-20 lg:pb-0')}>
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-5 text-xs text-ink-3 sm:px-6">
+          <p className="font-medium text-ink-2">{t.tagline}</p>
+          <p>{t.footer_data}</p>
+          <p className="flex flex-wrap gap-x-4 gap-y-1">
+            <button type="button" className="hover:text-brand" onClick={() => goHome('trust')}>
+              {t.footer_trust}
+            </button>
+            <button type="button" className="hover:text-brand" onClick={() => goHome('pilot')}>
+              {t.footer_pilot}
+            </button>
+            <a className="inline-flex items-center gap-1 hover:text-brand" href={REPO_URL} target="_blank" rel="noreferrer">
+              {t.footer_code}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </p>
+        </div>
       </footer>
+
+      {isHome && (
+        <nav
+          aria-label={t.nav_home}
+          className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        >
+          <div className="mx-auto grid h-16 max-w-lg grid-cols-5">
+            {BOTTOM_NAV.map(({ id, icon: Icon }) => {
+              const on = section === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => goSection(id)}
+                  aria-current={on ? 'page' : undefined}
+                  className={cx('flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition', on ? 'text-brand' : 'text-ink-3')}
+                >
+                  <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition', on && 'bg-brand-soft')}>
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  {t[`nav_${id}`]}
+                </button>
+              )
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   )
 }

@@ -84,18 +84,46 @@ def _agent():
     return Agent(model, output_type=PromptedOutput(Advice), instructions=INSTRUCTIONS, tools=_tools()), st.model
 
 
+_BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
+def _is_bangla(text: str) -> bool:
+    return bool(re.search(r"[ঀ-৿]", text))
+
+
 def _fallback(question: str) -> Advice:
     nums = [int(n) for n in re.findall(r"\d+", question.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")))]
-    people = next((n for n in nums if 1 <= n <= 50), 4)
+    # "I am a student…" / "আমি একা…" with no head count means one person, not a family of four.
+    solo = re.search(r"\b(i am|i'm|im|myself|alone|student)\b|আমি|একা|ছাত্র|মেস", question, re.IGNORECASE)
+    people = next((n for n in nums if 1 <= n <= 50), 1 if solo else 4)
     budget = next((n for n in nums if n >= 100), 1000)
     week = plan_week(people, budget)
     need = household_protein_need(adults=people)
-    return Advice(
-        answer=(
-            f"For {people} people, the cheapest complete-protein week costs about ৳{week['total_cost_bdt']}. "
+    if _is_bangla(question):
+        from backend.core.data import load_ingredients
+
+        bn_names = {i.name: i.name_bn for i in load_ingredients().values()}
+        cost = str(week["total_cost_bdt"]).translate(_BN_DIGITS)
+        verdict = (
+            "আপনার বাজেটে হয়ে যাবে।"
+            if week["within_budget"]
+            else f"আপনার বাজেটের চেয়ে ৳{str(-week['money_left_bdt']).translate(_BN_DIGITS)} বেশি।"
+        )
+        answer = (
+            f"{str(people).translate(_BN_DIGITS)} জনের জন্য সবচেয়ে কম খরচের সম্পূর্ণ-প্রোটিন সপ্তাহে প্রায় ৳{cost} লাগবে। "
+            f"{verdict} এটি সাধারণ নির্দেশনা, চিকিৎসা পরামর্শ নয়।"
+        )
+        foods = [bn_names.get(n, n) for n in week["shopping_list_kg"]]
+    else:
+        answer = (
+            f"For {'one person' if people == 1 else f'{people} people'}, the cheapest complete-protein week costs about ৳{week['total_cost_bdt']}. "
             + ("That fits your budget." if week["within_budget"] else f"That is ৳{-week['money_left_bdt']} over your budget.")
-        ),
-        foods=list(week["shopping_list_kg"].keys()),
+            + " This is general guidance, not medical advice."
+        )
+        foods = list(week["shopping_list_kg"].keys())
+    return Advice(
+        answer=answer,
+        foods=foods,
         protein_g_per_day=need["total_g_per_day"],
         weekly_cost_bdt=week["total_cost_bdt"],
         within_budget=week["within_budget"],
