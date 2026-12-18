@@ -18,14 +18,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { api, community, type PriceMeta } from '../../api'
+import { community, type PriceMeta } from '../../api'
 import { num, taka } from '../../fmt'
 import { FOOD_INFO, foodName } from '../../foods'
 import { ALLERGEN_OPTIONS } from '../../i18n'
 import { Hint } from '../Hint'
 import { Badge, Card, CardHeader, Chip, FieldLabel, Meter, NumberBadge, Segmented, Skeleton, btn, cx, table } from '../ui'
-import type { Ingredient, Lang, OptimizeRequest, OptimizeResponse } from '../../types'
+import type { Ingredient, Lang } from '../../types'
 import { ProteinAdvisor } from './ProteinAdvisor'
+import { fetchRecipes, priceFor, schedule, sideFoodsPerDay, type Recipe } from './planMath'
 import {
   CONDITIONS,
   CONSUMER_KEY,
@@ -53,14 +54,6 @@ import {
   type Plan,
 } from './household'
 
-type Score = NonNullable<OptimizeResponse['score']>
-interface Recipe {
-  score: Score
-  ids: string[]
-  /** Chicken giving the same protein: cost (৳) and CO₂e (g). */
-  chicken?: { cost: number; co2: number }
-}
-
 export type PlannerView = 'plan' | 'shopping' | 'all'
 
 /** Nutrients in `grams` of a food from the ingredient table (per-100 g values). */
@@ -77,63 +70,6 @@ function perGrams(ing: Ingredient | undefined, grams: number): Nutrients {
   }
 }
 
-function buildReq(plan: Plan, protein: number, exclude: string[]): OptimizeRequest {
-  return {
-    mode: 'cheapest',
-    standard: 'fao_2013_diaas',
-    price_tier: plan.priceTier,
-    min_score: 1.0,
-    max_budget_bdt: null,
-    max_mass_g: 250,
-    protein_target_g: protein,
-    cost_weight: 0.55,
-    excluded_allergens: plan.avoidAllergens,
-    include_ids: [],
-    exclude_ids: [...plan.excludeIds, ...exclude, ...(plan.condition === 'diabetes' ? ['white_rice'] : [])],
-    price_overrides: plan.myPrices,
-    min_fibrous_share: 0.35,
-  }
-}
-
-/** Up to three different affordable recipes: each one leaves out the main protein food of the ones before. */
-async function fetchRecipes(plan: Plan, protein: number): Promise<Recipe[]> {
-  const out: Recipe[] = []
-  const skip: string[] = []
-  for (let i = 0; i < 3; i++) {
-    const r = await api.optimize(buildReq(plan, protein, skip))
-    if (!r.feasible || !r.score) break
-    const ids = r.score.items.map((it) => it.id)
-    const ck = r.baselines?.find((b) => b.baseline_id === 'chicken_broiler')
-    const ratio = r.score.total_protein_g / 20
-    if (!out.some((o) => o.ids.join() === ids.join()))
-      out.push({ score: r.score, ids, chicken: ck && { cost: ck.cost_bdt * ratio, co2: ck.co2e_g * ratio } })
-    const main = [...r.score.items].sort((a, b) => b.protein_g - a.protein_g)[0]
-    if (!main) break
-    skip.push(main.id)
-  }
-  return out
-}
-
-/**
- * Which recipe to cook on each day. Start with the cheapest every day, then swap
- * days to the other recipes (for variety) while the total stays within budget.
- */
-function schedule(recipes: Recipe[], days: number, servingsPerDay: number, budget: number): number[] {
-  const pick = Array.from({ length: days }, () => 0)
-  if (recipes.length < 2) return pick
-  let total = days * recipes[0].score.cost_bdt * servingsPerDay
-  for (let d = 0; d < days; d++) {
-    const want = d % recipes.length
-    if (want === 0) continue
-    const extra = (recipes[want].score.cost_bdt - recipes[0].score.cost_bdt) * servingsPerDay
-    if (total + extra <= budget) {
-      pick[d] = want
-      total += extra
-    }
-  }
-  return pick
-}
-
 export function MealPlanner({
   lang,
   ingredients,
@@ -146,6 +82,7 @@ export function MealPlanner({
   initialPlan,
   onPlanChange,
   printHeader,
+  aboveNav = false,
 }: {
   lang: Lang
   ingredients: Ingredient[]
@@ -162,6 +99,8 @@ export function MealPlanner({
   onPlanChange?: (p: Plan) => void
   /** Shown at the top of printouts, e.g. "Prepared by …". */
   printHeader?: string
+  /** The page has a phone bottom navigation bar: keep the running total above it. */
+  aboveNav?: boolean
 }) {
   const [plan, setPlan] = useState<Plan>(() => {
     const p = initialPlan ? { ...DEFAULT_PLAN, ...initialPlan } : loadPlan(storageKey)
@@ -237,25 +176,14 @@ export function MealPlanner({
   )
   const nameOf = (id: string) =>
     id === 'veg' ? tr('Seasonal vegetables', 'মৌসুমি সবজি') : foodName(id, lang, ingById[id]?.name ?? id)
-  const priceOf = (id: string) => {
-    if (plan.myPrices[id]) return plan.myPrices[id]
-    if (id === 'veg') return VEG.priceKg
-    const ing = ingById[id]
-    if (!ing) return 0
-    return plan.priceTier === 'tcb_subsidized' ? ing.price_bdt_per_kg_tcb : ing.price_bdt_per_kg_open
-  }
+  const priceOf = (id: string) => priceFor(plan, ingById, id)
   const fmtQty = (g: number) => (g >= 1000 ? `${n0(g / 1000, 2)} ${tr('kg', 'কেজি')}` : `${n0(g)} ${tr('g', 'গ্রাম')}`)
 
   const list = recipes ?? []
   // Rice and vegetables with every meal, and eggs / fish per person per week.
   const riceG = plan.fullMeal ? (plan.condition === 'diabetes' ? SIDE_RICE_G / 2 : SIDE_RICE_G) : 0
   const vegG = plan.fullMeal ? SIDE_VEG_G : 0
-  const sideFoods: Array<[string, number]> = [
-    ['white_rice', riceG * servingsPerDay],
-    ['veg', vegG * servingsPerDay],
-    ['egg_farm', ((plan.eggsPerWeek * EGG_G) / 7) * people],
-    ['fish_pangas_rohu', ((plan.fishPerWeek * FISH_G) / 7) * people],
-  ]
+  const sideFoods = sideFoodsPerDay(plan)
   const fixedPerDay = sideFoods.reduce((s, [id, g]) => s + (g / 1000) * priceOf(id), 0)
   const picks = useMemo(
     () => schedule(list, plan.days, servingsPerDay, plan.budget - fixedPerDay * plan.days),
@@ -1311,7 +1239,12 @@ export function MealPlanner({
       </div>
       {/* Mobile: total always in reach */}
       {list.length > 0 && (
-        <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+        <div
+          className={cx(
+            'no-print fixed inset-x-0 z-20 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur lg:hidden',
+            aboveNav ? 'bottom-[calc(4rem+env(safe-area-inset-bottom))]' : 'bottom-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+          )}
+        >
           <div className="flex items-center justify-between text-sm">
             <span className="text-ink-2">
               {tr('Total', 'মোট')} · {n0(plan.days)} {tr('days', 'দিন')}

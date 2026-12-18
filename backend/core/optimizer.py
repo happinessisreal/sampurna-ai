@@ -44,6 +44,12 @@ class OptimizeRequest(BaseModel):
     exclude_ids: list[str] = Field(default_factory=list)
     price_overrides: dict[str, float] = Field(default_factory=dict)
     min_fibrous_share: float = Field(default=0.35, ge=0.0, le=0.8)
+    # Home meals (khichuri, dal-ruti) use far more rice or atta than a factory blend allows.
+    # When set, every food may make up at least this share of the mix.
+    max_share_override: float | None = Field(default=None, gt=0.0, le=1.0)
+    # Smallest share of the mix (0-1) for particular foods, so a combination stays the dish
+    # people know (e.g. khichuri keeps real rice and real dal) rather than collapsing to one food.
+    min_share_by_id: dict[str, float] = Field(default_factory=dict)
 
 
 class OptimizeResponse(BaseModel):
@@ -120,6 +126,8 @@ def _solve_lp(
     co2_per_g = np.array([ing.co2e_kg_per_kg for ing in eligible], dtype=float)
     dig = np.array([ing.digestibility_for_standard(req.standard) for ing in eligible], dtype=float)
     max_shares = np.array([ing.max_share for ing in eligible], dtype=float)
+    if req.max_share_override is not None:
+        max_shares = np.maximum(max_shares, req.max_share_override)
 
     # Equality constraint: sum(prot_frac_i * x_i) == protein_target_g
     A_eq = np.zeros((1, num_vars), dtype=float)
@@ -145,12 +153,16 @@ def _solve_lp(
         ineq_rhs.append(0.0)
 
     # 3. Forced included ingredients: enforce at least 5% mass share when user pins them
+    #    (or the larger share asked for in min_share_by_id)
     id_to_idx = {ing.id: i for i, ing in enumerate(eligible)}
-    for inc_id in req.include_ids:
+    min_shares = {inc_id: 0.05 for inc_id in req.include_ids}
+    for inc_id, share in req.min_share_by_id.items():
+        min_shares[inc_id] = max(min_shares.get(inc_id, 0.0), min(max(share, 0.0), 0.95))
+    for inc_id, share in min_shares.items():
         if inc_id not in id_to_idx:
             return False, {}, f"Included ingredient '{inc_id}' conflicts with exclusions or allergens."
         idx = id_to_idx[inc_id]
-        r = np.full(num_vars, 0.05, dtype=float)
+        r = np.full(num_vars, share, dtype=float)
         if use_aux_s:
             r[n] = 0.0
         r[idx] -= 1.0

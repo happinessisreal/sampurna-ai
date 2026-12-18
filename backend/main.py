@@ -34,9 +34,13 @@ from backend.core.scoring import score_blend
 from backend.mcp_server import get_mcp_manifest
 
 app = FastAPI(
-    title="Sampurna AI — Plant-Protein Formulation API",
-    version="0.1.0",
-    description="Deterministic LP/Pareto protein formulation, PubChem sensory chemistry, 4-Agent R&D Copilot, and FastMCP server.",
+    title="Sampurna AI — Complete, Affordable Nutrition API",
+    version="0.2.0",
+    description=(
+        "Protein Advisor, affordable local food combinations with transparent nutrition, weekly meal plans and "
+        "shopping lists — backed by a deterministic nutrition engine (FAO DIAAS scoring + linear programming). "
+        "The same engine powers the nutritionist, canteen and food-maker tools."
+    ),
 )
 
 cors_origins = os.getenv("CORS_ORIGINS", "*").split(",")
@@ -152,7 +156,8 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "app": "Sampurna AI",
-        "challenge": "Alternative Protein Formulation",
+        "challenge": "Complete, affordable nutrition",
+        "product": "Protein Advisor",
         "ai_foundry": {
             "provider": foundry.provider,
             "configured": foundry.configured,
@@ -345,9 +350,11 @@ def api_report_download(req: ReportGenerateRequest) -> PlainTextResponse:
     )
 
 
+from backend.combos import router as combos_router  # noqa: E402
 from backend.community import router as community_router  # noqa: E402
 
 app.include_router(community_router)
+app.include_router(combos_router)
 from backend.warehouse import router as warehouse_router  # noqa: E402
 
 app.include_router(warehouse_router)

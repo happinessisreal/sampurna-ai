@@ -1,4 +1,5 @@
 import type {
+  CombosResponse,
   EconomicsRequest,
   FormulateAgentResponse,
   HealthInfo,
@@ -49,6 +50,16 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ grams_by_id, standard, price_tier, price_overrides, economics }),
     }),
+  combos: (price_tier: string, avoid: string[] = []) =>
+    jsonReq<CombosResponse>(
+      `/api/combos?price_tier=${encodeURIComponent(price_tier)}&avoid=${encodeURIComponent(avoid.join(','))}`
+    ),
+  advisor: (question: string) =>
+    jsonReq<AdvisorResponse>('/api/advisor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+    }),
   pareto: (req: OptimizeRequest) =>
     jsonReq<ParetoResponse>('/api/pareto', {
       method: 'POST',
@@ -83,6 +94,21 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+}
+
+export interface AdvisorResponse {
+  advice: {
+    answer: string
+    foods: string[]
+    protein_g_per_day: number | null
+    weekly_cost_bdt: number | null
+    within_budget: boolean | null
+  }
+  framework: string
+  model: string | null
+  tools_called: string[]
+  fallback_reason?: string
+  latency_ms: number
 }
 
 /* ---------- Pilot / community features (backend/community.py) ---------- */
@@ -126,4 +152,38 @@ export const community = {
   updateClient: (id: string, c: Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>) =>
     post<ClientRecord>(`/api/clients/${encodeURIComponent(id)}`, c, 'PUT'),
   deleteClient: (id: string) => jsonReq<{ ok: boolean }>(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
+export type PilotRole = 'family' | 'student' | 'nutritionist' | 'canteen'
+export interface PilotSummary {
+  signups: Record<PilotRole, number>
+  targets: Record<PilotRole, [number, number] | null>
+  checkins: {
+    count: number
+    avg_ease: number | null
+    followed: Record<string, number>
+    affordable: Record<string, number>
+  }
+}
+
+export const pilot = {
+  summary: () => jsonReq<PilotSummary>('/api/pilot/summary'),
+  signup: (b: {
+    role: PilotRole
+    contact: string
+    name?: string
+    area?: string
+    household_size?: number
+    note?: string
+    consent: boolean
+    lang: 'bn' | 'en'
+  }) => post<{ ok: boolean }>('/api/pilot/signup', b),
+  checkin: (b: {
+    ease: number
+    followed?: 'yes' | 'partly' | 'no'
+    affordable?: 'yes' | 'no'
+    comment?: string
+    role?: PilotRole
+    lang: 'bn' | 'en'
+  }) => post<{ ok: boolean }>('/api/pilot/checkin', b),
 }

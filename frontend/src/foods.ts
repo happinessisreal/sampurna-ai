@@ -281,6 +281,10 @@ export const GLOSSARY: Record<string, { en: string; bn: string }> = {
     en: 'Protein quality score (DIAAS / PDCAAS): how well the body can actually use the protein. 1.00 or more = complete protein. Below 1.00 = something is missing.',
     bn: 'প্রোটিন মান স্কোর (DIAAS / PDCAAS): শরীর আসলে প্রোটিন কতটা কাজে লাগাতে পারে। ১.০০ বা বেশি = সম্পূর্ণ প্রোটিন। ১.০০-এর কম = কিছু ঘাটতি আছে।',
   },
+  combo_quality: {
+    en: 'How well the body can use the protein, on the FAO (2013) DIAAS scale. FAO calls 100% or more "excellent" (complete, like meat or eggs) and 75–99% "good". Below 75%, a food should be eaten with others.',
+    bn: 'শরীর প্রোটিন কতটা কাজে লাগাতে পারে — FAO (২০১৩) DIAAS মাপকাঠিতে। FAO-এর মতে ১০০% বা বেশি "চমৎকার" (মাংস বা ডিমের মতো সম্পূর্ণ), ৭৫–৯৯% "ভালো"। ৭৫%-এর কম হলে অন্য খাবারের সাথে খাওয়া উচিত।',
+  },
   co2: {
     en: 'Carbon footprint (CO₂e): how much climate pollution it takes to produce the food. Lower is better for the planet. Beef is very high; dal is very low.',
     bn: 'কার্বন ফুটপ্রিন্ট (CO₂e): খাবারটি উৎপাদনে কতটা জলবায়ু দূষণ হয়। কম হলে পৃথিবীর জন্য ভালো। গরুর মাংসে অনেক বেশি; ডালে খুব কম।',

@@ -5,7 +5,7 @@
  *   so plans calculated before still work without internet.
  * - Other POSTs (feedback, saved plans, price reports) are never cached.
  */
-const VERSION = 'sampurna-v1'
+const VERSION = 'sampurna-v2'
 const SHELL = ['/', '/index.html', '/logo.svg', '/manifest.webmanifest']
 
 self.addEventListener('install', (e) => {
