@@ -6,6 +6,7 @@ export type Section =
   | 'plan'
   | 'shopping'
   | 'combos'
+  | 'track'
   | 'guide'
   | 'ask'
   | 'trust'

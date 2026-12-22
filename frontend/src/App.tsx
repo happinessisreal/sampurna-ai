@@ -4,13 +4,13 @@ import {
   ArrowRight,
   Briefcase,
   CalendarDays,
+  ChartColumn,
   ExternalLink,
   House,
   Loader2,
   Moon,
   Pencil,
   ShoppingBasket,
-  Soup,
   Sparkles,
   Stethoscope,
   Sun,
@@ -27,6 +27,7 @@ import { MealPlanner } from './components/consumer/MealPlanner'
 import { MolecularLab } from './components/MolecularLab'
 import { AdvisorWizard } from './components/home/AdvisorWizard'
 import { AskAdvisor } from './components/home/AskAdvisor'
+import { NutritionTracker } from './components/track/NutritionTracker'
 import { FoodCombos } from './components/home/FoodCombos'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import { HowWeCalculate } from './components/home/HowWeCalculate'
@@ -78,13 +79,13 @@ const REPO_URL = 'https://github.com/happinessisreal/sampurna-ai'
 
 /** Each audience has its own pages; the first one opens by default. */
 const SECTIONS: Record<Audience, Section[]> = {
-  home: ['home', 'advisor', 'plan', 'shopping', 'combos', 'guide', 'ask', 'trust', 'pilot'],
+  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide', 'ask', 'trust', 'pilot'],
   nutri: ['client', 'recipe', 'foods'],
   biz: ['canteen', 'product', 'scale', 'taste', 'ai'],
 }
 /** Pages listed in the tab row (the rest open from the home screen and footer). */
 const TABS: Record<Audience, Section[]> = {
-  home: ['home', 'advisor', 'plan', 'shopping', 'combos', 'guide'],
+  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide'],
   nutri: SECTIONS.nutri,
   biz: SECTIONS.biz,
 }
@@ -94,7 +95,7 @@ const BOTTOM_NAV: Array<{ id: Section; icon: typeof House }> = [
   { id: 'advisor', icon: Sparkles },
   { id: 'plan', icon: CalendarDays },
   { id: 'shopping', icon: ShoppingBasket },
-  { id: 'combos', icon: Soup },
+  { id: 'track', icon: ChartColumn },
 ]
 /** Pages that draw their own heading. */
 const OWN_HEADER: Section[] = ['home', 'advisor']
@@ -406,7 +407,7 @@ export function App() {
 
       <main className={cx('mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8', isHome && 'pb-28 lg:pb-8')}>
         {TABS[audience].length > 1 && (
-          <div role="tablist" className={cx('mb-6 gap-6 overflow-x-auto border-b border-line', isHome ? 'hidden lg:flex' : 'flex')}>
+          <div role="tablist" className={cx('mb-6 gap-6 overflow-x-auto overflow-y-hidden border-b border-line', isHome ? 'hidden lg:flex' : 'flex')}>
             {TABS[audience].map((s) => (
               <button
                 key={s}
@@ -439,6 +440,7 @@ export function App() {
         {section === 'advisor' && (
           <AdvisorWizard lang={lang} ingredients={plantIngs} baselines={baselines} onNavigate={goHome} />
         )}
+        {section === 'track' && <NutritionTracker lang={lang} onNavigate={goHome} />}
         {section === 'combos' && <FoodCombos lang={lang} onNavigate={goHome} />}
         {section === 'ask' && <AskAdvisor lang={lang} onNavigate={goHome} />}
         {section === 'trust' && (

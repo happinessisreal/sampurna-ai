@@ -1,6 +1,6 @@
 # Next: personal nutrition tracker and the Sampurna shop
 
-Status: **proposal, nothing here is built yet.** The pilot comes first; both parts can be tested inside it.
+Status: **the first version of the tracker is built** (section 2). The shop is still a proposal. The pilot comes first; both parts can be tested inside it.
 
 ## 1. The idea
 
@@ -20,6 +20,15 @@ The loop: *plan → buy the pack → cook → log → see the gap → next week'
 - **Log a meal in two taps:** the dish from today's plan, or a common dish, measured in plates, bowls, cups and pieces. No weighing.
 - **Today and this week:** one bar per nutrient, and one plain sentence such as "Iron is low this week. A bowl of lal shak or dal helps."
 - **Family:** one phone can hold several people.
+
+### Built so far
+
+*My nutrition* (`frontend/src/components/track/`): up to 8 people on one phone, 51 foods and 23 dishes in household measures, a day view, a 7-day view and food suggestions. It covers energy, protein, carbohydrate, fat, fibre, iron, zinc, calcium, vitamin A, folate and vitamin C. Everything runs and stays on the phone. It should work offline too, but that has not been tested on a real phone.
+
+- **Needs:** FAO/WHO (2001) vitamins and minerals, zinc at moderate and iron at 10% bioavailability; FAO/WHO/UNU (2004) energy; WHO (2023) fibre; protein as in the Protein Advisor.
+- **Our own choices, for the nutritionist to check:** iron for girls rises at age 12; the activity factors are the middle of each published range; breastfeeding uses the first-six-months figures; serving sizes and home recipes; vitamin A in foods is counted as RAE against needs in RE, which slightly underestimates plant foods.
+- **Safety:** no targets or suggestions with kidney disease; no iron target in pregnancy (tablets are advised instead); no weight-loss goals; starts at age 2.
+- **Not built yet:** reminders, backup to another phone, suggestions ranked by price (we have no shop prices for most vegetables), logging straight from the weekly menu, small fish such as mola, and local values from the Bangladesh food table.
 
 ### What has to be built
 

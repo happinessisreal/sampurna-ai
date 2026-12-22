@@ -12,6 +12,8 @@ const REPO = 'https://github.com/happinessisreal/sampurna-ai'
 const SOURCES: Array<{ label: string; url: string }> = [
   { label: 'WHO/FAO/UNU (2007) Protein and amino acid requirements, TRS 935', url: 'https://iris.who.int/handle/10665/43411' },
   { label: 'FAO (2013) Dietary protein quality evaluation in human nutrition, FNP 92', url: 'https://www.fao.org/ag/humannutrition/35978-02317b979a686a57aa4593304ffc17f06.pdf' },
+  { label: 'FAO/WHO (2001) Human vitamin and mineral requirements', url: 'https://www.fao.org/4/y2809e/y2809e00.htm' },
+  { label: 'FAO/WHO/UNU (2004) Human energy requirements', url: 'https://www.fao.org/4/y5686e/y5686e00.htm' },
   { label: 'USDA FoodData Central', url: 'https://fdc.nal.usda.gov/' },
   { label: 'TCB daily market prices (Dhaka)', url: 'https://tcb.gov.bd/' },
   { label: 'Poore & Nemecek (2018) Science 360:987 — food climate footprints', url: 'https://doi.org/10.1126/science.aaq0216' },
@@ -226,6 +228,17 @@ export function HowWeCalculate({
             </table>
           </div>
         )}
+      </Card>
+
+      <Card>
+        <h3 className="font-semibold text-ink">{tr('My nutrition: how the tracker estimates', 'আমার পুষ্টি: কীভাবে আনুমানিক হিসাব করি')}</h3>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-2">
+          <li>{tr('Daily needs come from FAO/WHO tables by age, sex, activity, pregnancy and breastfeeding. Energy also uses weight when you give it. Fibre follows WHO (2023).', 'দৈনিক চাহিদা আসে FAO/WHO-র সারণি থেকে: বয়স, লিঙ্গ, পরিশ্রম, গর্ভাবস্থা ও বুকের দুধ খাওয়ানো অনুযায়ী। ওজন দিলে শক্তির হিসাবে সেটিও ধরা হয়। আঁশের লক্ষ্য WHO (২০২৩) অনুযায়ী।')}</li>
+          <li>{tr('Food values are USDA figures for cooked food. Some local foods use the closest match: carp for rui, shad for hilsa, catfish for pangas.', 'খাবারের পুষ্টিমান USDA-র, বেশির ভাগ রান্না করা অবস্থায়। কিছু দেশি খাবারে কাছাকাছি খাবারের মান ধরা হয়েছে: রুইয়ের জন্য কার্প, ইলিশের জন্য শ্যাড, পাঙ্গাসের জন্য ক্যাটফিশ।')}</li>
+          <li>{tr('Serving sizes and home recipes are our own typical estimates; your plate may differ. Small fish such as mola are not in the list yet.', 'পরিবেশনের মাপ ও রান্নার উপকরণ আমাদের নিজস্ব সাধারণ অনুমান; আপনার প্লেট আলাদা হতে পারে। মলার মতো ছোট মাছ এখনো তালিকায় নেই।')}</li>
+          <li>{tr('A bar turns amber below 70% of the need. For healthy people one low day is not a problem; look at the week.', 'চাহিদার ৭০%-এর কম হলে দাগ হলুদ হয়। সুস্থ মানুষের এক দিন কম হলে সমস্যা নেই; পুরো সপ্তাহ দেখুন।')}</li>
+          <li>{tr('The log stays on your phone and is never sent to us. A nutritionist has not reviewed this tool yet.', 'খাবারের হিসাব আপনার ফোনেই থাকে, আমাদের কাছে আসে না। কোনো পুষ্টিবিদ এখনো এটি যাচাই করেননি।')}</li>
+        </ul>
       </Card>
 
       <Card>
