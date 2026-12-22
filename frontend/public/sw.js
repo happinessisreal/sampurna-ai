@@ -1,11 +1,12 @@
 /* Sampurna offline support.
  * - App shell and assets: cache-first (they are content-hashed).
  * - GET /api/*: network-first, falling back to the last saved answer.
- * - POST /api/optimize and /api/pareto: network-first; answers are kept per request body,
+ * - Client records (/api/clients) hold health notes: never cached.
+ * - POST /api/dishes, /api/optimize and /api/pareto: network-first; answers are kept per request body,
  *   so plans calculated before still work without internet.
  * - Other POSTs (feedback, saved plans, price reports) are never cached.
  */
-const VERSION = 'sampurna-v2'
+const VERSION = 'sampurna-v3'
 const SHELL = ['/', '/index.html', '/logo.svg', '/manifest.webmanifest']
 
 self.addEventListener('install', (e) => {
@@ -46,11 +47,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
 
-  if (req.method === 'POST' && (url.pathname === '/api/optimize' || url.pathname === '/api/pareto')) {
+  if (req.method === 'POST' && ['/api/dishes', '/api/optimize', '/api/pareto'].includes(url.pathname)) {
     e.respondWith(bodyKey(req).then((key) => networkFirst(req, key)))
     return
   }
-  if (req.method !== 'GET') return
+  if (req.method !== 'GET' || url.pathname.startsWith('/api/clients')) return
 
   if (url.pathname.startsWith('/api/')) {
     e.respondWith(networkFirst(req, req))

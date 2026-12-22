@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import { pilot } from '../../api'
-import { num, taka } from '../../fmt'
+import { num, plural, taka } from '../../fmt'
 import { foodName } from '../../foods'
 import { ALLERGEN_OPTIONS } from '../../i18n'
 import type { Ingredient, Lang, Section } from '../../types'
@@ -24,27 +24,47 @@ import {
   CONSUMER_KEY,
   DEFAULT_PLAN,
   KINDS,
-  PLAN_SHARE,
-  dishName,
+  MAX_KG,
+  MIN_KG,
   householdNeed,
   loadAdvisor,
   loadPlan,
   memberLabel,
   memberNeed,
+  periodBn,
+  periodEn,
+  planSharePct,
   proteinPerMeal,
   savePlanAndAdvisor,
+  toWeek,
   type AdvisorState,
   type MemberKind,
   type Plan,
 } from '../consumer/household'
-import { cheapestPlanCost, fetchRecipes, type Recipe } from '../consumer/planMath'
-import { Badge, Card, Chip, Segmented, Skeleton, btn, cx } from '../ui'
+import { dishName, cheapestPlanCost, fetchRecipes, type Recipe } from '../consumer/planMath'
+import { Badge, Card, Chip, NumberInput, Segmented, Skeleton, btn, cx } from '../ui'
 
 const STEPS = 4
 const FAMILY_BUDGETS = [500, 800, 1000, 1500, 2000, 3000]
 const SELF_BUDGETS = [300, 500, 700, 1000]
 const SELF_KINDS: MemberKind[] = ['adult', 'teen', 'older', 'pregnant']
 const EASE_KEY = 'sampurna.ease.sent'
+const DRAFT_KEY = 'sampurna.advisor.draft'
+
+/** Answers given so far in this tab, so a reload does not lose them. */
+interface Draft {
+  step: number
+  who: AdvisorState['who']
+  plan: Plan
+}
+function loadDraft(): Draft | null {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null') as Draft | null
+    return d && d.step > 0 && d.step < STEPS && d.plan?.members?.length ? { ...d, plan: { ...DEFAULT_PLAN, ...d.plan } } : null
+  } catch {
+    return null
+  }
+}
 
 /**
  * The Protein Advisor: four short questions, one per screen (like the e-Return
@@ -66,10 +86,23 @@ export function AdvisorWizard({
   const n0 = (v: number, d = 0) => num(v, lang, d)
   const tk = (v: number, d = 0) => taka(v, lang, d)
 
-  const [advisor, setAdvisor] = useState<AdvisorState>(loadAdvisor)
-  const [plan, setPlan] = useState<Plan>(() => loadPlan(CONSUMER_KEY))
-  const [step, setStep] = useState(() => (loadAdvisor().done ? STEPS : 0))
-  const update = (patch: Partial<Plan>) => setPlan((p) => ({ ...p, ...patch, days: 7 }))
+  const [draft] = useState(loadDraft)
+  const [advisor, setAdvisor] = useState<AdvisorState>(() => (draft ? { ...loadAdvisor(), who: draft.who } : loadAdvisor()))
+  const [step, setStep] = useState(() => draft?.step ?? (loadAdvisor().done ? STEPS : 0))
+  const [plan, setPlan] = useState<Plan>(() => {
+    const p = draft?.plan ?? loadPlan(CONSUMER_KEY)
+    return step < STEPS ? toWeek(p) : p
+  })
+  const update = (patch: Partial<Plan>) => setPlan((p) => ({ ...toWeek(p), ...patch }))
+
+  useEffect(() => {
+    try {
+      if (step > 0 && step < STEPS) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ step, who: advisor.who, plan }))
+      else sessionStorage.removeItem(DRAFT_KEY)
+    } catch {
+      /* storage unavailable */
+    }
+  }, [step, advisor.who, plan])
 
   const need = householdNeed(plan.members)
   const people = plan.members.length
@@ -77,6 +110,8 @@ export function AdvisorWizard({
   const chooseWho = (who: AdvisorState['who']) => {
     if (who !== advisor.who || !advisor.done) {
       if (who === 'self' && plan.members.length !== 1) update({ members: [{ kind: 'adult' }], budget: 500 })
+      // One child planned as a family does not turn into "just me".
+      else if (who === 'self' && !SELF_KINDS.includes(plan.members[0].kind)) update({ members: [{ kind: 'adult' }] })
       if (who === 'family' && plan.members.length === 1) update({ members: DEFAULT_PLAN.members, budget: 1000 })
     }
     setAdvisor((a) => ({ ...a, who }))
@@ -86,7 +121,7 @@ export function AdvisorWizard({
   const finish = () => {
     const done = { ...advisor, done: true }
     setAdvisor(done)
-    savePlanAndAdvisor({ ...plan, days: 7 }, done)
+    savePlanAndAdvisor(plan, done)
     setStep(STEPS)
   }
 
@@ -121,7 +156,10 @@ export function AdvisorWizard({
         advisor={advisor}
         ingredients={ingredients}
         baselines={baselines}
-        onEdit={(s) => setStep(s)}
+        onEdit={(s) => {
+          setPlan(toWeek)
+          setStep(s)
+        }}
         onUpdate={(p) => {
           const next = { ...plan, ...p }
           setPlan(next)
@@ -176,7 +214,7 @@ export function AdvisorWizard({
             {advisor.who === 'family' ? (
               <>
                 {question(tr('Who eats at home?', 'বাড়িতে কারা খান?'), tr('Use + and − for each group.', 'প্রতিটি দলের জন্য + আর − চাপুন।'))}
-                <ProteinAdvisor lang={lang} members={plan.members} onChange={(members) => update({ members })} />
+                <ProteinAdvisor lang={lang} members={plan.members} onChange={(members) => update({ members })} sharePct={planSharePct(plan)} />
               </>
             ) : (
               <>
@@ -210,20 +248,18 @@ export function AdvisorWizard({
                     {tr('Your weight, if you know it (for an exact figure)', 'ওজন জানলে লিখুন (সঠিক হিসাবের জন্য)')}
                   </span>
                   <span className="flex h-12 w-40 items-center rounded-xl border border-line-strong bg-canvas px-3 focus-within:border-brand">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={20}
-                      max={200}
-                      value={plan.members[0]?.kg ?? ''}
+                    <NumberInput
+                      min={MIN_KG}
+                      max={MAX_KG}
+                      value={plan.members[0]?.kg}
                       placeholder="—"
-                      onChange={(e) => {
-                        const v = parseFloat(e.target.value)
-                        update({ members: [{ ...plan.members[0], kg: Number.isNaN(v) ? undefined : v }] })
-                      }}
+                      onChange={(kg) => update({ members: [{ ...plan.members[0], kg }] })}
                       className="no-spin w-full bg-transparent text-lg font-semibold text-ink tabular-nums outline-none"
                     />
                     <span className="text-sm text-ink-3">{tr('kg', 'কেজি')}</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-ink-3">
+                    {tr(`Between ${MIN_KG} and ${MAX_KG} kg`, `${n0(MIN_KG)} থেকে ${n0(MAX_KG)} কেজির মধ্যে`)}
                   </span>
                 </label>
                 <p className="mt-4 rounded-xl bg-brand-soft px-4 py-3 text-sm text-ink-2">
@@ -263,17 +299,13 @@ export function AdvisorWizard({
             </div>
             <div className="mt-3 flex h-14 max-w-xs items-center rounded-xl border border-line-strong bg-canvas px-4 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
               <span className="text-lg font-semibold text-ink-3">৳</span>
-              <input
-                type="number"
-                inputMode="numeric"
+              <NumberInput
                 aria-label={tr('Money for one week', 'এক সপ্তাহের টাকা')}
                 min={0}
+                max={10000000}
                 step={50}
                 value={plan.budget}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value)
-                  update({ budget: Number.isNaN(v) ? 0 : Math.max(0, v) })
-                }}
+                onChange={(v) => update({ budget: v ?? 0 })}
                 className="no-spin w-full bg-transparent px-2 text-xl font-semibold text-ink tabular-nums outline-none"
               />
             </div>
@@ -339,6 +371,21 @@ export function AdvisorWizard({
                 )
               })}
             </div>
+            {plan.excludeIds.length > 0 && (
+              <div className="mt-5">
+                <div className="mb-2 text-sm font-medium text-ink-2">
+                  {tr('Foods you skipped — tap to bring back', 'বাদ দেওয়া খাবার — ফেরাতে চাপুন')}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {plan.excludeIds.map((id) => (
+                    <Chip key={id} onClick={() => update({ excludeIds: plan.excludeIds.filter((x) => x !== id) })}>
+                      {foodName(id, lang, ingredients.find((i) => i.id === id)?.name ?? id)}
+                      <X className="h-3 w-3" />
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="mt-6 grid gap-5 sm:grid-cols-2">
               <div>
                 <div className="mb-2 text-sm font-medium text-ink-2">{tr('Eggs a week, per person', 'জনপ্রতি সপ্তাহে কয়টি ডিম?')}</div>
@@ -448,6 +495,15 @@ function AdvisorResult({
   const cost = recipes ? cheapestPlanCost(plan, recipes, ingById) : null
   const enough = cost ? cost.total <= plan.budget + 0.5 : false
   const best = recipes?.[0]
+  // What the cost includes besides the protein dish.
+  const sides = [
+    plan.fullMeal && ['rice', 'ভাত'],
+    plan.fullMeal && ['vegetables', 'সবজি'],
+    plan.eggsPerWeek > 0 && ['eggs', 'ডিম'],
+    plan.fishPerWeek > 0 && ['fish', 'মাছ'],
+  ].filter((x): x is string[] => Boolean(x))
+  const withEn = sides.length ? ` (with ${new Intl.ListFormat('en-GB').format(sides.map((s) => s[0]))})` : ''
+  const withBn = sides.length ? ` (${sides.map((s) => s[1]).join(', ')}সহ)` : ''
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -460,9 +516,9 @@ function AdvisorResult({
             <p className="mt-1 text-sm opacity-90">
               {advisor.who === 'self'
                 ? tr('For you', 'আপনার জন্য')
-                : tr(`${people} people`, `${n0(people)} জন`)}{' '}
-              · {tr(`${tk(plan.budget)} a week`, `সপ্তাহে ${tk(plan.budget)}`)} ·{' '}
-              {tr(`${plan.mealsPerDay} protein dishes a day`, `দিনে ${n0(plan.mealsPerDay)} বেলা`)}
+                : tr(`${people} ${plural(people, 'person', 'people')}`, `${n0(people)} জন`)}{' '}
+              · {tr(`${tk(plan.budget)} ${periodEn(plan.days)}`, `${periodBn(plan.days)} ${tk(plan.budget)}`)} ·{' '}
+              {tr(`${plan.mealsPerDay} protein ${plural(plan.mealsPerDay, 'dish', 'dishes')} a day`, `দিনে ${n0(plan.mealsPerDay)} বেলা`)}
               {plan.priceTier === 'tcb_subsidized' && ' · TCB'}
             </p>
           </div>
@@ -499,8 +555,8 @@ function AdvisorResult({
         )}
         <p className="mt-4 text-sm text-ink-2">
           {tr(
-            `Our plan gives about ${Math.round(PLAN_SHARE * 100)}% of this from ${plan.mealsPerDay === 1 ? 'one dish' : `${plan.mealsPerDay} dishes`} a day — rice, vegetables and other food give the rest.`,
-            `এর প্রায় ${n0(Math.round(PLAN_SHARE * 100))}% আসবে দিনে ${n0(plan.mealsPerDay)} বেলার পদ থেকে — বাকিটা ভাত, সবজি ও অন্য খাবার থেকে।`
+            `Our plan gives about ${planSharePct(plan)}% of this from ${plan.mealsPerDay === 1 ? 'one dish' : `${plan.mealsPerDay} dishes`} a day — rice, vegetables and other food add more.`,
+            `এর প্রায় ${n0(planSharePct(plan))}% আসবে দিনে ${n0(plan.mealsPerDay)} বেলার পদ থেকে — ভাত, সবজি ও অন্য খাবার থেকে আরও আসবে।`
           )}{' '}
           <button type="button" className={btn.link} onClick={() => onNavigate('trust')}>
             {tr('How is this worked out?', 'কীভাবে হিসাব করা হলো?')}
@@ -516,6 +572,16 @@ function AdvisorResult({
         </Card>
       )}
 
+      {plan.excludeIds.length > 0 && (
+        <p className="px-1 text-sm text-ink-3">
+          {tr('Left out because you skipped them: ', 'আপনি বাদ দিয়েছেন: ')}
+          {plan.excludeIds.map(nameOf).join(', ')}.{' '}
+          <button type="button" className={btn.link} onClick={() => onEdit(3)}>
+            {tr('Change', 'বদলান')}
+          </button>
+        </p>
+      )}
+
       {/* 2. Cheapest complete-protein dish */}
       {!recipes && !error ? (
         <Skeleton className="h-48" />
@@ -523,7 +589,7 @@ function AdvisorResult({
         <Card>
           <div className="text-sm font-medium text-ink-3">{tr('Cheapest way to get complete protein', 'সবচেয়ে কম খরচে সম্পূর্ণ প্রোটিন')}</div>
           <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-2xl font-bold text-ink">{dishName(best.ids, lang)}</h3>
+            <h3 className="text-2xl font-bold text-ink">{dishName(best, lang)}</h3>
             <div className="text-right">
               <div className="text-2xl font-bold text-brand tabular-nums">{tk(best.score.cost_bdt, 2)}</div>
               <div className="text-xs text-ink-3">{tr('per person, per dish', 'জনপ্রতি, প্রতি বেলা')}</div>
@@ -554,8 +620,8 @@ function AdvisorResult({
               <div className="mb-1.5 text-xs font-medium text-ink-3">{tr('Other dishes for variety', 'বৈচিত্র্যের জন্য আরও পদ')}</div>
               <ul className="space-y-1 text-sm">
                 {recipes.slice(1).map((r) => (
-                  <li key={r.ids.join()} className="flex justify-between text-ink-2">
-                    <span>{dishName(r.ids, lang)}</span>
+                  <li key={r.id} className="flex justify-between text-ink-2">
+                    <span>{dishName(r, lang)}</span>
                     <span className="tabular-nums">{tk(r.score.cost_bdt, 2)}</span>
                   </li>
                 ))}
@@ -592,8 +658,8 @@ function AdvisorResult({
               </div>
               <p className="mt-0.5 text-sm text-ink-2">
                 {tr(
-                  `A healthy week costs at least ${tk(cost.total)} (with rice and vegetables). You have ${tk(plan.budget)}.`,
-                  `স্বাস্থ্যকর এক সপ্তাহে কমপক্ষে ${tk(cost.total)} লাগবে (ভাত-সবজিসহ)। আপনার আছে ${tk(plan.budget)}।`
+                  `Eating well costs at least ${tk(cost.total)} ${periodEn(plan.days)}${withEn}. You have ${tk(plan.budget)}.`,
+                  `স্বাস্থ্যকর খাবারে ${periodBn(plan.days)} কমপক্ষে ${tk(cost.total)} লাগবে${withBn}। আপনার আছে ${tk(plan.budget)}।`
                 )}{' '}
                 {enough &&
                   plan.budget - cost.total > 1 &&

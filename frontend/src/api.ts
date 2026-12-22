@@ -50,6 +50,26 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ grams_by_id, standard, price_tier, price_overrides, economics }),
     }),
+  dishes: (req: {
+    protein_g: number
+    price_tier: string
+    excluded_allergens: string[]
+    exclude_ids: string[]
+    price_overrides: Record<string, number>
+  }) =>
+    jsonReq<{
+      dishes: Array<{
+        id: string
+        name_en: string
+        name_bn: string
+        score: NonNullable<OptimizeResponse['score']>
+        chicken: { cost: number; co2: number }
+      }>
+    }>('/api/dishes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    }),
   combos: (price_tier: string, avoid: string[] = []) =>
     jsonReq<CombosResponse>(
       `/api/combos?price_tier=${encodeURIComponent(price_tier)}&avoid=${encodeURIComponent(avoid.join(','))}`
@@ -147,11 +167,22 @@ export const community = {
   priceReports: () =>
     jsonReq<{ days: number; foods: Record<string, { median: number; reports: number }> }>('/api/price-reports/summary'),
   priceMeta: () => jsonReq<PriceMeta>('/api/prices/meta'),
-  clients: () => jsonReq<ClientRecord[]>('/api/clients'),
-  createClient: (c: Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>) => post<ClientRecord>('/api/clients', c),
-  updateClient: (id: string, c: Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>) =>
-    post<ClientRecord>(`/api/clients/${encodeURIComponent(id)}`, c, 'PUT'),
-  deleteClient: (id: string) => jsonReq<{ ok: boolean }>(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
+/** A nutritionist's private client list. The workspace key opens it; the server refuses requests without it. */
+type ClientBody = Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>
+const withKey = <T>(key: string, path = '', method = 'GET', body?: unknown) =>
+  jsonReq<T>(`/api/clients${path}`, {
+    method,
+    headers: { 'X-Workspace-Key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+export const clientList = {
+  open: () => post<{ key: string }>('/api/clients/workspace', {}),
+  list: (key: string) => withKey<ClientRecord[]>(key),
+  create: (key: string, c: ClientBody) => withKey<ClientRecord>(key, '', 'POST', c),
+  update: (key: string, id: string, c: ClientBody) => withKey<ClientRecord>(key, `/${encodeURIComponent(id)}`, 'PUT', c),
+  remove: (key: string, id: string) => withKey<{ ok: boolean }>(key, `/${encodeURIComponent(id)}`, 'DELETE'),
 }
 
 export type PilotRole = 'family' | 'student' | 'nutritionist' | 'canteen'

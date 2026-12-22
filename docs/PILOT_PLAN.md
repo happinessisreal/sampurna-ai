@@ -54,16 +54,22 @@ The targets are proposals for the team to agree on before the pilot starts.
 curl -H "X-Admin-Token: $PILOT_ADMIN_TOKEN" https://<app>/api/pilot/signups
 ```
 
-The endpoint is switched off (404) unless `PILOT_ADMIN_TOKEN` is set on the server. To set it on Azure Container Apps:
+The endpoint is switched off (404) unless `PILOT_ADMIN_TOKEN` is set on the server.
 
-```bash
-az containerapp secret set -n <app> -g <rg> --secrets pilot-admin-token=<long-random-string>
-az containerapp update -n <app> -g <rg> --set-env-vars PILOT_ADMIN_TOKEN=secretref:pilot-admin-token
+### Prepare the live server (once, before inviting anyone)
+
+Pilot data lives in SQLite (`$SAMPURNA_DB`, default `data/sampurna.db` inside the container). **A container's local disk is replaced on every new revision**, so without a mounted share, sign-ups and client lists disappear on the next deploy. This script adds the share, creates the admin token and limits the app to one replica:
+
+```powershell
+./scripts/setup_pilot_azure.ps1 -StorageAccount <unique-lowercase-name>
+./scripts/setup_pilot_azure.ps1 -AdminToken   # prints the password that opens the sign-up list; save it
 ```
 
-### Keep the data across deploys
+Then open `/api/health`: `pilot.data_survives_deploys` and `pilot.signups_readable` must both be `true`.
 
-Pilot data lives in SQLite (`$SAMPURNA_DB`, default `data/sampurna.db` inside the container). **A container's local disk is replaced on every new revision.** Before the pilot starts, mount an Azure Files share on the Container App and set `SAMPURNA_DB=/mnt/data/sampurna.db`. Otherwise sign-ups and check-ins disappear on the next deploy.
+### Client lists are private
+
+Each nutritionist starts a list in the app and gets a key. Only that key opens the list, on any device. The server stores a hash of the key, so a lost key cannot be recovered: ask nutritionists to write it down.
 
 ## 5. Nutritionist review checklist
 

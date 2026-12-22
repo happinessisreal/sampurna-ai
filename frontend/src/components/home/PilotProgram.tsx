@@ -12,6 +12,13 @@ const ROLES: Array<{ id: PilotRole; icon: typeof Users; en: string; bn: string; 
   { id: 'canteen', icon: Building2, en: 'Canteen / food business', bn: 'ক্যান্টিন / খাদ্য ব্যবসা', sub_en: 'Factory, school or office meals', sub_bn: 'কারখানা, স্কুল বা অফিসের খাবার' },
 ]
 
+/** Same rule as the server: a Bangladeshi mobile, an international number or an email. */
+const canReach = (raw: string) => {
+  const v = raw.trim()
+  const phone = v.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/[\s().-]/g, '')
+  return /^((\+?88)?01[3-9]\d{8}|\+[1-9]\d{7,14})$/.test(phone) || /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)
+}
+
 const roleLabel = (id: PilotRole, lang: Lang) => {
   const r = ROLES.find((x) => x.id === id)!
   return lang === 'bn' ? r.bn : r.en
@@ -111,7 +118,7 @@ function SignupForm({ lang, onDone }: { lang: Lang; onDone: () => void }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!consent || contact.trim().length < 5) return
+    if (!consent || !canReach(contact)) return
     setState('busy')
     try {
       await pilot.signup({
@@ -176,13 +183,18 @@ function SignupForm({ lang, onDone }: { lang: Lang; onDone: () => void }) {
               required
               minLength={5}
               maxLength={80}
-              inputMode="tel"
-              autoComplete="tel"
+              inputMode="email"
+              aria-invalid={(contact !== '' && !canReach(contact)) || undefined}
               value={contact}
               onChange={(e) => setContact(e.target.value)}
               placeholder="01XXXXXXXXX"
               className={cx(inputCls, 'h-12 w-full text-base')}
             />
+            {contact.trim().length > 4 && !canReach(contact) && (
+              <span className="mt-1 block text-xs text-danger-ink">
+                {tr('Write a full mobile number (01712345678) or email.', 'পুরো মোবাইল নম্বর (০১৭১২৩৪৫৬৭৮) বা ইমেইল লিখুন।')}
+              </span>
+            )}
           </Field>
           <Field label={tr('Name (optional)', 'নাম (ইচ্ছা হলে)')}>
             <input
@@ -238,7 +250,7 @@ function SignupForm({ lang, onDone }: { lang: Lang; onDone: () => void }) {
             <Lock className="h-3.5 w-3.5" />
             {tr('Only the pilot team can see contact details.', 'যোগাযোগের তথ্য শুধু পাইলট দল দেখতে পারে।')}
           </span>
-          <button type="submit" className={cx(btn.primary, 'h-12 px-6 text-base')} disabled={!consent || contact.trim().length < 5 || state === 'busy'}>
+          <button type="submit" className={cx(btn.primary, 'h-12 px-6 text-base')} disabled={!consent || !canReach(contact) || state === 'busy'}>
             {state === 'busy' && <Loader2 className="h-4 w-4 animate-spin" />}
             {tr('Join the pilot', 'পাইলটে যোগ দিন')}
           </button>

@@ -14,14 +14,13 @@ except ImportError:  # pragma: no cover — fallback for mcp<2
 
 from backend.community import SmsIn, sms_plan
 from backend.core.data import PriceTier
-from backend.core.optimizer import OptimizeRequest, optimize_blend
+from backend.dishes import PLAN_SHARE, week_plan
 
 mcp = MCPServer("sampurna-nutrition-mcp")
 
 # Same reference values as the web planner (frontend/src/components/consumer/household.ts).
 DEFAULT_NEED_G = {"adult": 50, "teen": 45, "child": 25, "older": 55, "pregnant": 70}
 G_PER_KG = {"adult": 0.8, "teen": 0.85, "child": 0.95, "older": 1.0, "pregnant": 1.1}
-PLAN_SHARE = 0.6  # share of daily protein the planned meals cover
 Kind = Literal["adult", "teen", "child", "older", "pregnant"]
 
 
@@ -61,30 +60,28 @@ def plan_week(
     meals_per_day: int = 2,
     price_tier: PriceTier = "open_market",
     excluded_allergens: list[str] | None = None,
+    protein_need_g_per_day: float | None = None,
 ) -> dict:
-    """Cheapest complete-protein meal for a household, scaled to a shopping list and checked against the budget."""
-    meals = max(people, 1) * max(days, 1) * max(meals_per_day, 1)
-    per_meal_g = min(40.0, max(10.0, DEFAULT_NEED_G["adult"] * PLAN_SHARE / max(meals_per_day, 1)))
-    res = optimize_blend(
-        OptimizeRequest(
-            mode="cheapest",
-            protein_target_g=per_meal_g,
-            price_tier=price_tier,
-            excluded_allergens=excluded_allergens or [],
-        )
-    )
-    if not res.feasible or res.score is None:
-        return {"feasible": False, "message": res.message_en}
-    sc = res.score
-    cost = sc.cost_bdt * meals
+    """Cheapest complete-protein dish plus rice and vegetables, as a shopping list checked against the budget.
+
+    protein_need_g_per_day is the whole household's need (from household_protein_need); without it everyone
+    is counted as an adult.
+    """
+    need = protein_need_g_per_day or DEFAULT_NEED_G["adult"] * max(people, 1)
+    week = week_plan(need, people, budget_bdt, days, meals_per_day, price_tier, excluded_allergens)
+    if week is None:
+        return {"feasible": False, "message": "No complete-protein dish is possible with these exclusions."}
     return {
         "feasible": True,
-        "meals": meals,
-        "protein_per_meal_g": round(per_meal_g, 1),
-        "shopping_list_kg": {i.name: round(i.grams * meals / 1000, 2) for i in sc.items},
-        "total_cost_bdt": round(cost),
-        "within_budget": cost <= budget_bdt,
-        "money_left_bdt": round(budget_bdt - cost),
+        "meals": week["meals"],
+        "protein_per_meal_g": week["protein_per_meal_g"],
+        "cheapest_dish": week["dish"].name_en,
+        "other_dishes": [d.name_en for d in week["other_dishes"]],
+        "shopping_list_kg": {f["name"]: f["kg"] for f in week["foods"]},
+        "total_cost_bdt": week["total_cost_bdt"],
+        "cost_includes": "the protein dish, rice and vegetables",
+        "within_budget": week["within_budget"],
+        "money_left_bdt": week["money_left_bdt"],
     }
 
 

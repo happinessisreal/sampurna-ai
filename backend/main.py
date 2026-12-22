@@ -173,6 +173,11 @@ def health() -> dict[str, Any]:
             "papers": len(list_all_papers()),
         },
         "mcp_tools": get_mcp_manifest()["tool_count"],
+        # Is the server ready for a pilot? False means sign-ups are lost on the next deploy / cannot be read.
+        "pilot": {
+            "data_survives_deploys": bool(os.getenv("SAMPURNA_DB", "").strip()),
+            "signups_readable": bool(os.getenv("PILOT_ADMIN_TOKEN", "").strip()),
+        },
     }
 
 
@@ -351,10 +356,12 @@ def api_report_download(req: ReportGenerateRequest) -> PlainTextResponse:
 
 
 from backend.combos import router as combos_router  # noqa: E402
+from backend.dishes import router as dishes_router  # noqa: E402
 from backend.community import router as community_router  # noqa: E402
 
 app.include_router(community_router)
 app.include_router(combos_router)
+app.include_router(dishes_router)
 from backend.warehouse import router as warehouse_router  # noqa: E402
 
 app.include_router(warehouse_router)

@@ -1,8 +1,9 @@
 import { ChevronDown, Minus, Plus, Trash2, UserPlus } from 'lucide-react'
 import { num } from '../../fmt'
+import type { Condition } from '../../api'
 import type { Lang } from '../../types'
-import { cx } from '../ui'
-import { KINDS, PLAN_SHARE, householdNeed, memberLabel, memberNeed, type Member, type MemberKind } from './household'
+import { NumberInput, cx } from '../ui'
+import { KINDS, MAX_KG, MIN_KG, conditionFor, householdNeed, memberLabel, memberNeed, type Member, type MemberKind } from './household'
 
 /**
  * Step 1 of the planner: who is eating and how much protein they need.
@@ -13,15 +14,21 @@ export function ProteinAdvisor({
   members,
   onChange,
   expert = false,
+  sharePct,
+  condition = 'none',
 }: {
   lang: Lang
   members: Member[]
   onChange: (m: Member[]) => void
   expert?: boolean
+  /** Percent of the need that the planned dishes give; left out when protein is limited. */
+  sharePct?: number
+  /** Health condition of the first person; it changes their protein figure. */
+  condition?: Condition
 }) {
   const tr = (en: string, bn: string) => (lang === 'bn' ? bn : en)
   const n0 = (v: number) => num(v, lang)
-  const need = householdNeed(members)
+  const need = householdNeed(members, condition)
   const count = (k: MemberKind) => members.filter((m) => m.kind === k).length
   const add = (k: MemberKind) => onChange([...members, { kind: k }])
   const setName = (i: number, name: string) => onChange(members.map((x, j) => (j === i ? { ...x, name } : x)))
@@ -56,22 +63,20 @@ export function ProteinAdvisor({
                 ))}
               </select>
               <label className="flex h-10 items-center rounded-xl border border-line-strong bg-canvas px-2 text-sm text-ink-3">
-                <input
-                  type="number"
-                  min={0}
+                <NumberInput
+                  key={members.length}
+                  min={MIN_KG}
+                  max={MAX_KG}
                   placeholder="—"
-                  aria-label={tr('Body weight in kg', 'ওজন (কেজি)')}
-                  value={m.kg ?? ''}
-                  onChange={(e) => {
-                    const v = parseFloat(e.target.value)
-                    onChange(members.map((x, j) => (j === i ? { ...x, kg: Number.isNaN(v) ? undefined : v } : x)))
-                  }}
+                  aria-label={tr(`Body weight in kg (${MIN_KG}–${MAX_KG})`, `ওজন, কেজি (${n0(MIN_KG)}–${n0(MAX_KG)})`)}
+                  value={m.kg}
+                  onChange={(kg) => onChange(members.map((x, j) => (j === i ? { ...x, kg } : x)))}
                   className="no-spin w-12 bg-transparent text-right text-ink tabular-nums outline-none"
                 />
                 <span className="ml-1">{tr('kg', 'কেজি')}</span>
               </label>
               <span className="w-14 text-right text-sm font-medium text-ink tabular-nums">
-                {n0(memberNeed(m))} {tr('g', 'গ্রা')}
+                {n0(memberNeed(m, conditionFor(members, m, condition)))} {tr('g', 'গ্রা')}
               </span>
               <button
                 type="button"
@@ -150,18 +155,21 @@ export function ProteinAdvisor({
         </details>
       )}
       <p className="mt-3 rounded-xl bg-brand-soft px-3.5 py-2.5 text-sm text-ink-2">
-        {tr(
-          `${members.length === 1 ? 'You need' : 'Together you need'} about `,
-          `${members.length === 1 ? 'আপনার' : 'সবার মিলে'} দিনে প্রায় `
-        )}
+        {condition === 'kidney' && members.length === 1
+          ? tr('Daily limit: about ', 'দৈনিক সর্বোচ্চ সীমা: প্রায় ')
+          : tr(
+              `${members.length === 1 ? 'You need' : 'Together you need'} about `,
+              `${members.length === 1 ? 'আপনার' : 'সবার মিলে'} দিনে প্রায় `
+            )}
         <strong className="font-semibold text-brand">
           {n0(need)} {tr('g of protein a day', 'গ্রাম প্রোটিন')}
         </strong>
-        {tr('. ', ' লাগে। ')}
-        {tr(
-          `This plan covers ${Math.round(PLAN_SHARE * 100)}% of it; rice, vegetables and other food give the rest.`,
-          `এই পরিকল্পনা তার ${num(Math.round(PLAN_SHARE * 100), lang)}% দেবে; বাকিটা ভাত, সবজি ও অন্য খাবার থেকে আসবে।`
-        )}
+        {condition === 'kidney' && members.length === 1 ? tr('.', '।') : tr('. ', ' লাগে। ')}
+        {sharePct !== undefined &&
+          tr(
+            `The planned dishes cover ${sharePct}% of it; rice, vegetables and other food add more.`,
+            `পরিকল্পনার পদগুলো তার ${num(sharePct, lang)}% দেবে; ভাত, সবজি ও অন্য খাবার থেকে আরও আসবে।`
+          )}
       </p>
     </div>
   )

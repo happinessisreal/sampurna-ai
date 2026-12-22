@@ -136,6 +136,7 @@ sampurna-ai/
 │   ├── core/            # Deterministic engine: data, DIAAS/PDCAAS scoring, LP optimiser, chemistry, economics, report
 │   ├── agent/           # Protein Advisor agent (/api/advisor), 4-agent R&D copilot, LLM client, Graph RAG
 │   ├── combos.py        # Affordable local food combinations with transparent nutrition (/api/combos)
+│   ├── dishes.py        # Everyday dishes for the weekly plan, and the cost of a week (/api/dishes)
 │   ├── community.py     # Pilot sign-ups & check-ins, feedback, price reports, shared plans, clients, SMS replies
 │   ├── main.py          # FastAPI server (/api/* + SPA hosting)
 │   ├── warehouse.py     # Parquet snapshots + DuckDB analytics
@@ -154,6 +155,8 @@ sampurna-ai/
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/combos?price_tier=&avoid=` | Local dishes per 20 g protein: nutrition label, quality alone vs. together, add-on to complete, sources |
+| `POST /api/dishes` | Up to three everyday complete-protein dishes for a serving, used by the menu, the chat and SMS |
+| `POST /api/clients/workspace` · `/api/clients` | Private client lists for nutritionists, opened by an `X-Workspace-Key` header |
 | `POST /api/optimize` | Cheapest complete-protein mix under allergies, budget and taste limits |
 | `POST /api/advisor` | Ask the Protein Advisor (AI with tools; Bangla/English; calculator fallback without a key) |
 | `POST /api/pilot/signup` · `POST /api/pilot/checkin` · `GET /api/pilot/summary` | Pilot sign-up, weekly check-in, public counts |

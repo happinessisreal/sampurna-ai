@@ -5,7 +5,8 @@ Stores data in a single SQLite file (``data/sampurna.db`` or ``$SAMPURNA_DB``):
 * shareable saved plans      – POST/GET /api/plans
 * meal feedback              – POST /api/feedback, GET /api/feedback/summary
 * user-reported shop prices  – POST /api/price-reports, GET /api/price-reports/summary
-* nutritionist client list   – GET/POST/PUT/DELETE /api/clients
+* nutritionist client list   – POST /api/clients/workspace gives a private key;
+  GET/POST/PUT/DELETE /api/clients need it in the X-Workspace-Key header
 * price freshness            – GET /api/prices/meta
 * SMS / WhatsApp text parser – POST /api/sms/plan (returns the reply text; sending
   messages needs a gateway account and is not implemented here)
@@ -13,12 +14,13 @@ Stores data in a single SQLite file (``data/sampurna.db`` or ``$SAMPURNA_DB``):
   GET /api/pilot/summary (counts only), GET /api/pilot/signups (team only: needs the
   X-Admin-Token header to match $PILOT_ADMIN_TOKEN; switched off when that is unset)
 
-No accounts or logins yet: this is for small pilots. Do not store personal health data
-beyond what the pilot consent form covers.
+No accounts yet: a nutritionist's client list is opened by its workspace key. Do not store
+personal health data beyond what the pilot consent form covers.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -29,13 +31,13 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Annotated, Any, Iterator, Literal
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from pydantic import BaseModel, Field, field_validator
 
 from backend.core.data import DATA_DIR, load_ingredients
-from backend.core.optimizer import OptimizeRequest, optimize_blend
+from backend.dishes import week_plan
 
 router = APIRouter(prefix="/api")
 
@@ -65,8 +67,9 @@ CREATE TABLE IF NOT EXISTS pilot_checkins (
 CREATE TABLE IF NOT EXISTS clients (
   id TEXT PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL,
   name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', condition TEXT NOT NULL DEFAULT 'none',
-  plan TEXT NOT NULL DEFAULT '{}'
+  plan TEXT NOT NULL DEFAULT '{}', owner TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, created REAL NOT NULL);
 """
 
 
@@ -80,6 +83,9 @@ def connect() -> Iterator[sqlite3.Connection]:
     con.row_factory = sqlite3.Row
     try:
         con.executescript(SCHEMA)
+        if "owner" not in {r["name"] for r in con.execute("PRAGMA table_info(clients)")}:
+            # Databases from before private workspaces: old rows get no owner, so no key opens them.
+            con.execute("ALTER TABLE clients ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
         yield con
         con.commit()
     finally:
@@ -214,29 +220,56 @@ def _client(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-@router.get("/clients")
-def list_clients() -> list[dict[str, Any]]:
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+@router.post("/clients/workspace")
+def create_workspace() -> dict[str, str]:
+    """Open a private client list. The key is shown once; the server keeps only its hash, so it cannot be recovered."""
+    key = secrets.token_urlsafe(24)
     with connect() as con:
-        return [_client(r) for r in con.execute("SELECT * FROM clients ORDER BY updated DESC")]
+        con.execute("INSERT INTO workspaces VALUES (?,?)", (_hash_key(key), time.time()))
+    return {"key": key}
+
+
+def workspace(x_workspace_key: str | None = Header(default=None)) -> str:
+    """Which client list a request may use: the one its X-Workspace-Key opens."""
+    if x_workspace_key:
+        owner = _hash_key(x_workspace_key.strip())
+        with connect() as con:
+            if con.execute("SELECT 1 FROM workspaces WHERE id=?", (owner,)).fetchone():
+                return owner
+    raise HTTPException(401, "A valid workspace key is needed to see clients")
+
+
+Owner = Annotated[str, Depends(workspace)]
+
+
+@router.get("/clients")
+def list_clients(owner: Owner, response: Response) -> list[dict[str, Any]]:
+    response.headers["Cache-Control"] = "no-store"
+    with connect() as con:
+        return [_client(r) for r in con.execute("SELECT * FROM clients WHERE owner=? ORDER BY updated DESC", (owner,))]
 
 
 @router.post("/clients")
-def create_client(body: ClientIn) -> dict[str, Any]:
+def create_client(body: ClientIn, owner: Owner) -> dict[str, Any]:
     cid, now = new_id(), time.time()
     with connect() as con:
         con.execute(
-            "INSERT INTO clients VALUES (?,?,?,?,?,?,?)",
-            (cid, now, now, body.name, body.notes, body.condition, json.dumps(body.plan)),
+            "INSERT INTO clients (id, created, updated, name, notes, condition, plan, owner) VALUES (?,?,?,?,?,?,?,?)",
+            (cid, now, now, body.name, body.notes, body.condition, json.dumps(body.plan), owner),
         )
         return _client(con.execute("SELECT * FROM clients WHERE id=?", (cid,)).fetchone())
 
 
 @router.put("/clients/{client_id}")
-def update_client(client_id: str, body: ClientIn) -> dict[str, Any]:
+def update_client(client_id: str, body: ClientIn, owner: Owner) -> dict[str, Any]:
     with connect() as con:
         cur = con.execute(
-            "UPDATE clients SET updated=?, name=?, notes=?, condition=?, plan=? WHERE id=?",
-            (time.time(), body.name, body.notes, body.condition, json.dumps(body.plan), client_id),
+            "UPDATE clients SET updated=?, name=?, notes=?, condition=?, plan=? WHERE id=? AND owner=?",
+            (time.time(), body.name, body.notes, body.condition, json.dumps(body.plan), client_id, owner),
         )
         if not cur.rowcount:
             raise HTTPException(404, "Client not found")
@@ -244,9 +277,11 @@ def update_client(client_id: str, body: ClientIn) -> dict[str, Any]:
 
 
 @router.delete("/clients/{client_id}")
-def delete_client(client_id: str) -> dict[str, bool]:
+def delete_client(client_id: str, owner: Owner) -> dict[str, bool]:
     with connect() as con:
-        con.execute("DELETE FROM clients WHERE id=?", (client_id,))
+        cur = con.execute("DELETE FROM clients WHERE id=? AND owner=?", (client_id, owner))
+    if not cur.rowcount:
+        raise HTTPException(404, "Client not found")
     return {"ok": True}
 
 
@@ -294,15 +329,13 @@ def sms_plan(body: SmsIn) -> dict[str, str]:
     if len(nums) < 2 or not (1 <= nums[0] <= 50) or nums[1] <= 0:
         return {"reply": "লিখুন: <লোকসংখ্যা> <টাকা>, যেমন: 4 1000 (৭ দিন, দিনে ২ বেলা)"}
     people, money = nums[0], nums[1]
-    meals = people * 2 * 7
-    res = optimize_blend(OptimizeRequest(mode="cheapest", protein_target_g=15)).model_dump()
-    if not res.get("feasible"):
+    week = week_plan(50 * people, people, money)
+    if week is None:
         return {"reply": "দুঃখিত, এখন পরিকল্পনা করা যাচ্ছে না।"}
-    sc = res["score"]
-    cost = sc["cost_bdt"] * meals
-    lines = [f"{_FOOD_BN.get(i['id'], i['name'])}: {round(i['grams'] * meals / 1000, 1)} কেজি" for i in sc["items"]]
-    ok = "টাকা যথেষ্ট" if cost <= money else f"আরও {round(cost - money)} টাকা লাগবে"
-    return {"reply": f"৭ দিনের বাজার ({people} জন): " + ", ".join(lines) + f"। খরচ প্রায় {round(cost)} টাকা — {ok}।"}
+    lines = [f"{_FOOD_BN.get(f['id'], f['name_bn'])}: {round(f['kg'], 1)} কেজি" for f in week["foods"]]
+    cost = week["total_cost_bdt"]
+    ok = "টাকা যথেষ্ট" if week["within_budget"] else f"আরও {-week['money_left_bdt']} টাকা লাগবে"
+    return {"reply": f"৭ দিনের বাজার ({people} জন): " + ", ".join(lines) + f"। খরচ প্রায় {cost} টাকা — {ok}।"}
 
 
 # ------------------------------------------------------------- pilot programme
@@ -327,6 +360,18 @@ class PilotSignupIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     consent: bool
     lang: Literal["bn", "en"] = "bn"
+
+    @field_validator("contact")
+    @classmethod
+    def _reachable(cls, v: str) -> str:
+        """A Bangladeshi mobile, an international number or an email: otherwise nobody can reply."""
+        v = v.strip()
+        phone = re.sub(r"[\s().-]", "", v.translate(_BN_DIGITS))
+        if re.fullmatch(r"(\+?88)?01[3-9]\d{8}|\+[1-9]\d{7,14}", phone):
+            return phone
+        if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@.]{2,}", v):
+            return v
+        raise ValueError("Enter a mobile number such as 01712345678, or an email address")
 
 
 class PilotCheckinIn(BaseModel):

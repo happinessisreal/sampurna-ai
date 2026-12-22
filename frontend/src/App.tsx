@@ -128,6 +128,7 @@ export function App() {
   })
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [route, setRoute] = useState(initialRoute)
+  const firstRoute = useRef(true)
   const lastSection = useRef<Record<Audience, Section>>({ home: 'home', nutri: 'client', biz: 'canteen' })
 
   const [health, setHealth] = useState<HealthInfo | null>(null)
@@ -168,9 +169,19 @@ export function App() {
     const plan = new URLSearchParams(window.location.search).get('plan')
     if (plan) q.set('plan', plan) // kept until the planner has loaded it
     const qs = q.toString()
-    window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname)
+    const url = qs ? `?${qs}` : ''
+    // One history entry per page, so the phone's Back button moves inside the app.
+    if (url !== window.location.search)
+      window.history[firstRoute.current ? 'replaceState' : 'pushState'](null, '', url || window.location.pathname)
+    firstRoute.current = false
     window.scrollTo({ top: 0 })
   }, [audience, section])
+
+  useEffect(() => {
+    const onBack = () => setRoute(initialRoute())
+    window.addEventListener('popstate', onBack)
+    return () => window.removeEventListener('popstate', onBack)
+  }, [])
 
   const toggleTheme = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark'

@@ -2,7 +2,7 @@
  * Shared UI building blocks. Every page uses these so cards, headings, badges,
  * numbered steps, chips and buttons look and behave the same everywhere.
  */
-import type { ComponentType, ReactNode } from 'react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { bnNum } from '../i18n'
 import type { Lang } from '../types'
 
@@ -365,6 +365,50 @@ export const btn = {
 
 export const inputCls =
   'rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm text-ink outline-none transition placeholder:text-ink-3 focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/20'
+
+/**
+ * Number box that can be cleared and retyped. Only values inside min–max are reported;
+ * an empty or out-of-range box reports undefined and turns red until it is corrected.
+ */
+export function NumberInput({
+  value,
+  onChange,
+  min,
+  max,
+  className,
+  ...rest
+}: {
+  value: number | undefined
+  onChange: (v: number | undefined) => void
+  min: number
+  max: number
+  className?: string
+  step?: number
+  placeholder?: string
+  'aria-label'?: string
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const ok = (s: string) => s !== '' && Number(s) >= min && Number(s) <= max
+  const bad = draft !== null && draft !== '' && !ok(draft)
+  return (
+    <input
+      {...rest}
+      type="number"
+      inputMode="decimal"
+      min={min}
+      max={max}
+      aria-invalid={bad || undefined}
+      value={draft ?? value ?? ''}
+      onChange={(e) => {
+        const s = e.target.value.replace(/^0+(?=\d)/, '')
+        setDraft(s)
+        onChange(ok(s) ? Number(s) : undefined)
+      }}
+      onBlur={() => !bad && setDraft(null)}
+      className={cx(className, bad && 'text-danger!')}
+    />
+  )
+}
 
 /** Table header cell / row classes shared by every data table. */
 export const table = {

@@ -122,8 +122,8 @@ export const FOOD_INFO: Record<string, FoodInfo> = {
     why_bn: 'সস্তা, আঁশ যোগ করে এবং রুটি-জাতীয় খাবার একসাথে ধরে রাখে। গ্লুটেন আছে।',
     tip_en: 'Mix a little dal flour into ruti dough to boost protein.',
     tip_bn: 'রুটির আটায় একটু ডালের গুঁড়া মেশালে প্রোটিন বাড়ে।',
-    prep_en: 'Stir the atta into the curry to thicken it, or knead it into ruti dough.',
-    prep_bn: 'আটা তরকারিতে মিশিয়ে ঘন করুন, অথবা রুটির খামিরে মেখে নিন।',
+    prep_en: 'Knead the atta with warm water into a soft dough, roll it thin and bake ruti on a hot tawa.',
+    prep_bn: 'আটা কুসুম গরম পানিতে মেখে নরম খামির করুন, পাতলা বেলে গরম তাওয়ায় রুটি সেঁকে নিন।',
   },
   peanut: {
     emoji: '🥜',

@@ -1,55 +1,35 @@
 /**
  * Recipe search, day-by-day schedule and cost maths shared by the weekly planner,
  * the Protein Advisor's result screen and the nutritionist's client planner.
- * Every figure comes from the server's deterministic calculator (/api/optimize).
+ * Every figure comes from the server's deterministic calculator (/api/dishes).
  */
 import { api } from '../../api'
-import type { Ingredient, OptimizeRequest, OptimizeResponse } from '../../types'
+import type { Ingredient, OptimizeResponse } from '../../types'
 import { EGG_G, FISH_G, SIDE_RICE_G, SIDE_VEG_G, VEG, effectiveMembers, type Plan } from './household'
 
 export type Score = NonNullable<OptimizeResponse['score']>
 export interface Recipe {
+  /** Dish id and names, e.g. "khichuri" / "Dal khichuri". */
+  id: string
+  name_en: string
+  name_bn: string
   score: Score
-  ids: string[]
   /** Chicken giving the same protein: cost (৳) and CO₂e (g). */
   chicken?: { cost: number; co2: number }
 }
 
-export function buildReq(plan: Plan, protein: number, exclude: string[]): OptimizeRequest {
-  return {
-    mode: 'cheapest',
-    standard: 'fao_2013_diaas',
-    price_tier: plan.priceTier,
-    min_score: 1.0,
-    max_budget_bdt: null,
-    max_mass_g: 250,
-    protein_target_g: protein,
-    cost_weight: 0.55,
-    excluded_allergens: plan.avoidAllergens,
-    include_ids: [],
-    exclude_ids: [...plan.excludeIds, ...exclude, ...(plan.condition === 'diabetes' ? ['white_rice'] : [])],
-    price_overrides: plan.myPrices,
-    min_fibrous_share: 0.35,
-  }
-}
+export const dishName = (r: Recipe, lang: 'bn' | 'en') => (lang === 'bn' ? r.name_bn : r.name_en)
 
-/** Up to three different affordable recipes: each one leaves out the main protein food of the ones before. */
+/** Up to three affordable everyday dishes, each a complete protein built on a different main food. */
 export async function fetchRecipes(plan: Plan, protein: number): Promise<Recipe[]> {
-  const out: Recipe[] = []
-  const skip: string[] = []
-  for (let i = 0; i < 3; i++) {
-    const r = await api.optimize(buildReq(plan, protein, skip))
-    if (!r.feasible || !r.score) break
-    const ids = r.score.items.map((it) => it.id)
-    const ck = r.baselines?.find((b) => b.baseline_id === 'chicken_broiler')
-    const ratio = r.score.total_protein_g / 20
-    if (!out.some((o) => o.ids.join() === ids.join()))
-      out.push({ score: r.score, ids, chicken: ck && { cost: ck.cost_bdt * ratio, co2: ck.co2e_g * ratio } })
-    const main = [...r.score.items].sort((a, b) => b.protein_g - a.protein_g)[0]
-    if (!main) break
-    skip.push(main.id)
-  }
-  return out
+  const r = await api.dishes({
+    protein_g: protein,
+    price_tier: plan.priceTier,
+    excluded_allergens: plan.avoidAllergens,
+    exclude_ids: [...plan.excludeIds, ...(plan.condition === 'diabetes' ? ['white_rice'] : [])],
+    price_overrides: plan.myPrices,
+  })
+  return r.dishes
 }
 
 /**

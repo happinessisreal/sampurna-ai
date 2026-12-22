@@ -8,15 +8,19 @@ validated into a typed `Advice` model.
 Model: the OpenAI-compatible provider configured in llm_client (OpenCode Go or
 Nebius). The provider only accepts tool_choice="auto", so the typed answer is
 requested as prompted JSON (PromptedOutput) instead of a forced output tool.
-Without a key, a deterministic plan built from the same tools is returned.
+Without a key, or when the model fails, a calculator answer from the same tools is returned:
+a plan, a dish, a swap or a food fact, whichever the question asks for. If it is none of
+these, the answer says so instead of guessing.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
-from typing import Any
+import unicodedata
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,8 +28,13 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")  # no outbound update checks from the server
 
 from backend.agent.llm_client import _OPENCODE_SESSION, get_foundry_status  # noqa: E402
+from backend.combos import build_combos  # noqa: E402
+from backend.core.data import load_ingredients  # noqa: E402
+from backend.dishes import DishesRequest, plan_dishes, week_plan  # noqa: E402
 from backend.mcp_nutrition import household_protein_need, plan_week  # noqa: E402
 from backend.mcp_prices import list_food_prices  # noqa: E402
+
+log = logging.getLogger("uvicorn.error")
 
 
 class Advice(BaseModel):
@@ -38,7 +47,8 @@ class Advice(BaseModel):
 
 INSTRUCTIONS = (
     "You are Sampurna's protein advisor for families in Bangladesh. Always call the tools for numbers: "
-    "household_need for protein needs, weekly_plan for the cheapest complete-protein shopping list and cost, "
+    "household_need for protein needs, weekly_plan for the cheapest complete-protein shopping list and cost "
+    "(the cost covers the protein dish, rice and vegetables; say so), dish_quality for how complete a home dish is, "
     "cheapest_foods for prices and food_partners to explain which foods complete each other. Never invent prices "
     "or grams. Answer in the language of the question. Say it is general guidance, not medical advice, if health "
     "conditions come up."
@@ -50,9 +60,24 @@ def _tools() -> list[Any]:
         """Daily protein need (g) of a household by group."""
         return household_protein_need(adults, teens, children, older, pregnant)
 
-    def weekly_plan(people: int, budget_bdt: float, days: int = 7, meals_per_day: int = 2) -> dict:
-        """Cheapest complete-protein meal scaled to a shopping list (kg) with total cost and budget check."""
-        return plan_week(people, budget_bdt, days, meals_per_day)
+    def weekly_plan(
+        budget_bdt: float, adults: int = 0, teens: int = 0, children: int = 0, older: int = 0, pregnant: int = 0,
+        days: int = 7, meals_per_day: int = 2, avoid_allergens: list[Literal["soy", "gluten", "peanut", "sesame"]] | None = None,
+    ) -> dict:
+        """Cheapest complete-protein dish with rice and vegetables: shopping list (kg), total cost and budget check.
+        Pass every allergy the user mentions in avoid_allergens."""
+        people = adults + teens + children + older + pregnant
+        need = household_protein_need(adults, teens, children, older, pregnant)["total_g_per_day"]
+        return plan_week(people or 1, budget_bdt, days, meals_per_day, excluded_allergens=avoid_allergens, protein_need_g_per_day=need or None)
+
+    def dish_quality() -> list[dict]:
+        """Home dishes (khichuri, dal-ruti ...): protein quality %, cost per 20 g protein, and what completes each."""
+        return [
+            {"dish": c["dish_en"], "quality_pct": c["quality"]["pct"], "complete": c["quality"]["band"] == "excellent",
+             "cost_bdt": c["label"]["cost_bdt"],
+             "completed_by": c["booster"] and {"food": c["booster"]["name"], "grams": c["booster"]["grams"]}}
+            for c in build_combos()["combos"]
+        ]
 
     def cheapest_foods(limit: int = 6) -> list[dict]:
         """Plant foods with the lowest cost per 100 g protein (shop and TCB prices, BDT/kg)."""
@@ -65,7 +90,7 @@ def _tools() -> list[Any]:
         p = get_graph().food_profile(food_id)
         return {"food": p["name"], "limiting": p["limiting"], "complemented_by": [c["name"] for c in p["complemented_by"]]}
 
-    return [household_need, weekly_plan, cheapest_foods, food_partners]
+    return [household_need, weekly_plan, dish_quality, cheapest_foods, food_partners]
 
 
 def _agent():
@@ -91,43 +116,282 @@ def _is_bangla(text: str) -> bool:
     return bool(re.search(r"[ঀ-৿]", text))
 
 
-def _fallback(question: str) -> Advice:
-    nums = [int(n) for n in re.findall(r"\d+", question.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")))]
-    # "I am a student…" / "আমি একা…" with no head count means one person, not a family of four.
-    solo = re.search(r"\b(i am|i'm|im|myself|alone|student)\b|আমি|একা|ছাত্র|মেস", question, re.IGNORECASE)
-    people = next((n for n in nums if 1 <= n <= 50), 1 if solo else 4)
-    budget = next((n for n in nums if n >= 100), 1000)
-    week = plan_week(people, budget)
-    need = household_protein_need(adults=people)
-    if _is_bangla(question):
-        from backend.core.data import load_ingredients
+_NOT_MEDICAL = ("This is general guidance, not medical advice.", "এটি সাধারণ নির্দেশনা, চিকিৎসা পরামর্শ নয়।")
 
-        bn_names = {i.name: i.name_bn for i in load_ingredients().values()}
-        cost = str(week["total_cost_bdt"]).translate(_BN_DIGITS)
-        verdict = (
-            "আপনার বাজেটে হয়ে যাবে।"
-            if week["within_budget"]
-            else f"আপনার বাজেটের চেয়ে ৳{str(-week['money_left_bdt']).translate(_BN_DIGITS)} বেশি।"
-        )
-        answer = (
-            f"{str(people).translate(_BN_DIGITS)} জনের জন্য সবচেয়ে কম খরচের সম্পূর্ণ-প্রোটিন সপ্তাহে প্রায় ৳{cost} লাগবে। "
-            f"{verdict} এটি সাধারণ নির্দেশনা, চিকিৎসা পরামর্শ নয়।"
-        )
-        foods = [bn_names.get(n, n) for n in week["shopping_list_kg"]]
+# Words people use for a dish (GET /api/combos ids). More specific dishes come first.
+_DISH_WORDS: tuple[tuple[str, str], ...] = (
+    ("soya_khichuri", r"soy\w* khichu?ri|সয়া\w* খিচুড়ি"),
+    ("moog_khichuri", r"moo?n?g\w* (dal )?khichu?ri|মুগ\S* (ডালের )?খিচুড়ি"),
+    ("khichuri", r"khichu?ri|dal[- ]?bhat|(dal|lentils?) (and|with) rice|rice (and|with) (dal|lentils?)|খিচুড়ি|ডাল[- ]?ভাত"),
+    ("soya_keema_ruti", r"keema|কিমা"),
+    ("chola_ruti", r"ghugni|(chola|chickpeas?) (and|with) (ruti|roti)|ঘুগনি|ছোলা ও রুটি"),
+    ("cholar_dal_bhat", r"cholar dal|ছোলার ডাল"),
+    ("mashkalai_bhat", r"mashkalai|মাষকলাই"),
+    ("dal_ruti", r"(dal|lentils?)[- ]?(and |with )?(ruti|roti)|ডাল[- ]?রুটি"),
+)
+_FOOD_WORDS: tuple[tuple[str, str], ...] = (
+    ("white_rice", r"\brice\b|\bbhat\b|ভাত|চাল"),
+    ("wheat_atta", r"\b(ruti|roti|atta|wheat|bread)\b|রুটি|আটা"),
+    ("chickpea", r"\b(chola|chickpeas?)\b|ছোলা"),
+    ("mung_bean", r"\b(moo?ng|mung)\b|মুগ"),
+    ("red_lentil", r"\b(dal|daal|lentils?|masoor)\b|ডাল|মসুর"),
+)
+_COMPARE_FOODS: tuple[tuple[str, str], ...] = (
+    ("egg_farm", r"\beggs?\b|ডিম"),
+    ("chicken_broiler", r"\bchicken\b|মুরগি"),
+    ("beef_boneless", r"\bbeef\b|গরু"),
+    ("fish_pangas_rohu", r"\bfish\b|মাছ"),
+    ("soy_tvp", r"\bsoya?\b|সয়া"),
+    ("peanut", r"\bpeanuts?\b|চিনাবাদাম"),
+) + _FOOD_WORDS
+_COMPARE = r"cheap\w*|cost|expensive|costl\w*|price|সস্তা|দাম|খরচ|কম দামি"
+_CHILD = r"\b(child|kid|son|daughter|baby|toddler|boy|girl)\b|শিশু|বাচ্চা|ছেলে|মেয়ে"
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "এক": 1, "দুই": 2, "দু": 2, "তিন": 3, "চার": 4, "পাঁচ": 5, "ছয়": 6, "সাত": 7, "আট": 8, "নয়": 9, "দশ": 10,
+}
+# A number word counts only beside something countable, so "which one is better" stays as it is.
+_COUNTABLE = r"people|persons?|members?|of us|adults?|child|kids?|days?|weeks?|months?|meals?|years?|hundred|thousand|জন|দিন|সপ্তাহ|মাস|বেলা|বছর|হাজার|শত|শো?(?![\u0980-\u09FF])|শিশু|বাচ্চা|প্রাপ্তবয়স্ক"
+_HEALTH = r"kidney|diabet|pregnan|breastfeed|anaemi|anemi|disease|medicine|\bsick\b|\bill\b|কিডনি|ডায়াবেটিস|গর্ভ|রক্তস্বল্পতা|রোগ|অসুখ|অসুস্থ|ওষুধ"
+_ALLERGY = r"allerg|intoleran|coeliac|celiac|\b(no|without|avoid) (soya?|gluten|wheat|peanuts?|nuts?|sesame|eggs?)\b|অ্যালার্জি|এলার্জি|(সয়া|গম|বাদাম|তিল|ডিম)\S* (ছাড়া|বাদে)"
+_SWAP = r"instead|replace|substitute|alternative|swap|বদলে|পরিবর্তে|বিকল্প"
+_NEED = r"how much protein|protein (do|does|should)|need .*protein|কত(টুকু|টা)? প্রোটিন|প্রোটিন (কত|লাগে|দরকার)"
+_PARTNER = r"go(es)? (well )?with|with rice|with ruti|combine|complete|pair|mix|সাথে|সঙ্গে|সম্পূর্ণ"
+_SOLO = r"\b(i am|i'm|im|myself|alone|student)\b|আমি|একা|ছাত্র|মেস"
+_PLAN = r"what (should|can|do) (i|we) (eat|buy|cook)|\b(budget|taka|tk|cheap\w*|cost|plan|menu|shopping)\b|৳|টাকা|বাজেট|খরচ|কী খাব|কি খাব|মেনু|বাজার"
+
+
+def _digits(question: str) -> str:
+    """Bangla digits and number words as plain digits: "পাঁচ জন, দেড় হাজার টাকা" -> "5 জন, 1500 টাকা"."""
+    q = unicodedata.normalize("NFC", question).translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+    q = re.sub(r"(?<=\d),(?=\d)", "", q)
+    q = re.sub(r"দেড়\s*হাজার", "1500", q)
+    q = re.sub(r"আড়াই\s*হাজার", "2500", q)
+    words = "|".join(sorted((re.escape(unicodedata.normalize("NFC", w)) for w in _NUMBER_WORDS), key=len, reverse=True))
+    value = {unicodedata.normalize("NFC", w): str(n) for w, n in _NUMBER_WORDS.items()}
+    q = re.sub(rf"(?<![\w\u0980-\u09FF])({words})(?=[\s-]*(?:টি |টা )?(?:{_COUNTABLE}))", lambda m: value[m.group(1).lower()], q, flags=re.IGNORECASE)
+    q = re.sub(rf"(family of )({words})\b", lambda m: m.group(1) + value[m.group(2).lower()], q, flags=re.IGNORECASE)
+    q = re.sub(r"(\d+)\s*(?:হাজার|thousand)", lambda m: str(int(m.group(1)) * 1000), q, flags=re.IGNORECASE)
+    return re.sub(r"(\d+)\s*(?:শত|শো?(?![\u0980-\u09FF])|hundred)", lambda m: str(int(m.group(1)) * 100), q, flags=re.IGNORECASE)
+
+
+def _short(food_id: str, bn: bool) -> str:
+    """The everyday food name the rest of the app uses, without the technical part in brackets."""
+    if food_id == "soy_tvp":
+        return "সয়াবিন বড়ি" if bn else "Soya chunks"
+    ing = load_ingredients()[food_id]
+    return (ing.name_bn if bn else ing.name).split(" (")[0]
+
+
+def _compare_answer(ids: list[str], bn: bool) -> tuple[Advice, list[str]]:
+    foods = load_ingredients()
+    cost = sorted((20 / (foods[i].protein_g_per_100g * 10) * foods[i].price_for_tier(), i) for i in ids)
+    listed = [(_short(i, bn), round(c)) for c, i in cost]
+    if bn:
+        text = "২০ গ্রাম প্রোটিনের জন্য খরচ: " + ", ".join(f"{n} প্রায় ৳{c}" for n, c in listed) + f"। সবচেয়ে সস্তা {listed[0][0]}। "
+        text = text.translate(_BN_DIGITS) + "ডাল বা চালের প্রোটিন একা সম্পূর্ণ নয়; ডাল ও ভাত একসাথে খেলে মান বাড়ে।"
     else:
-        answer = (
-            f"For {'one person' if people == 1 else f'{people} people'}, the cheapest complete-protein week costs about ৳{week['total_cost_bdt']}. "
-            + ("That fits your budget." if week["within_budget"] else f"That is ৳{-week['money_left_bdt']} over your budget.")
-            + " This is general guidance, not medical advice."
+        text = "Cost for 20 g of protein: " + ", ".join(f"{n.lower()} about ৳{c}" for n, c in listed) + f". {listed[0][0]} is cheapest. "
+        text += "Protein from dal or rice alone is not complete; eaten together it is better."
+    return Advice(answer=text, foods=[n for n, _ in listed]), ["food_prices"]
+
+
+def _child_answer(age: int | None, bn: bool) -> tuple[Advice, list[str]]:
+    if age is not None and age < 4:
+        text = (
+            "৪ বছরের কম বয়সী শিশুর খাবারের জন্য স্বাস্থ্যকর্মী বা চিকিৎসকের পরামর্শ নিন। এই অ্যাপের হিসাব ৪ বছর বা তার বেশি বয়সের জন্য।"
+            if bn
+            else "For a child under 4, please ask a health worker or doctor. This app's figures are for age 4 and over."
         )
-        foods = list(week["shopping_list_kg"].keys())
+        return Advice(answer=text), []
+    need = 45 if age is not None and age >= 14 else 25
+    dishes = plan_dishes(DishesRequest(protein_g=need * 0.3))
+    names = [d.name_bn if bn else d.name_en for d in dishes]
+    if bn:
+        who = f"{age} বছরের সন্তানের" if age else "৪–১৩ বছরের শিশুর"
+        text = (
+            f"{who} দিনে প্রায় {need} গ্রাম প্রোটিন লাগে। কম খরচে সম্পূর্ণ প্রোটিনের পদ: {', '.join(names)}। "
+            "সাথে সবজি ও ফল দিন; সম্ভব হলে ডিম, মাছ বা দুধও। "
+        ).translate(_BN_DIGITS)
+    else:
+        who = f"A {age}-year-old" if age else "A child aged 4-13"
+        text = (
+            f"{who} needs about {need} g of protein a day. Low-cost dishes with complete protein: {', '.join(n.lower() for n in names)}. "
+            "Add vegetables and fruit, and egg, fish or milk when you can. "
+        )
+    return Advice(answer=text + _NOT_MEDICAL[bn], foods=names, protein_g_per_day=need), ["household_need", "weekly_plan"]
+
+
+def _plan_answer(q: str, bn: bool) -> tuple[Advice, list[str]] | None:
+    def count(words: str) -> int | None:
+        m = re.search(rf"(\d+)\s*(?:জন\s*)?(?:{words})", q, re.IGNORECASE)
+        return int(m.group(1)) if m else None
+
+    children = count(r"child|kid|শিশু|বাচ্চা|ছেলেমেয়ে") or 0
+    adults = count(r"adult|বড়|প্রাপ্তবয়স্ক")
+    # Numbers that count days or meals are not people or taka.
+    nums = [int(n) for n in re.findall(r"\d+", re.sub(r"\d+\s*(?:days?|weeks?|months?|meals?|years?|kg|g\b|দিন|সপ্তাহ|মাস|বেলা|বছর|কেজি|গ্রাম)", " ", q, flags=re.IGNORECASE))]
+    if adults is None:
+        rest = list(nums)
+        if children in rest:
+            rest.remove(children)
+        total = next((n for n in rest if 1 <= n <= 50), None)
+        if total is None:
+            # "I am a student ..." with no head count means one person, not a family of four.
+            total = 1 if re.search(_SOLO, q, re.IGNORECASE) else max(4, children + 2)
+            adults = max(total - children, 1)
+        else:
+            adults = max(total - children, 0)
+    people = adults + children
+    if not 1 <= people <= 50:
+        return None
+    budget = next((n for n in nums if n >= 100), None)
+    need = household_protein_need(adults=adults, children=children)["total_g_per_day"]
+    week = week_plan(need, people, budget or 0)
+    if week is None:
+        return None
+    cost, dish = week["total_cost_bdt"], week["dish"]
+    short = -week["money_left_bdt"]
+    if bn:
+        d = lambda n: str(n).translate(_BN_DIGITS)  # noqa: E731
+        text = (
+            f"{d(people)} জনের জন্য এক সপ্তাহের খরচ কমপক্ষে প্রায় ৳{d(cost)} — দিনে ২ বেলা, ভাত ও সবজিসহ। "
+            f"সবচেয়ে কম খরচের সম্পূর্ণ প্রোটিনের পদ: {dish.name_bn}। "
+        )
+        if budget:
+            text += "আপনার বাজেটে হয়ে যাবে। " if week["within_budget"] else f"আপনার বাজেটের চেয়ে ৳{d(short)} বেশি লাগবে। "
+    else:
+        who = "one person" if people == 1 else f"{people} people"
+        text = (
+            f"For {who}, a week costs at least about ৳{cost}: 2 meals a day, with rice and vegetables. "
+            f"The cheapest complete-protein dish is {dish.name_en.lower()}. "
+        )
+        if budget:
+            text += "That fits your budget. " if week["within_budget"] else f"That is ৳{short} over your budget. "
     return Advice(
-        answer=answer,
-        foods=foods,
-        protein_g_per_day=need["total_g_per_day"],
-        weekly_cost_bdt=week["total_cost_bdt"],
-        within_budget=week["within_budget"],
+        answer=text + _NOT_MEDICAL[bn],
+        foods=[f["name_bn" if bn else "name"] if f["id"] == "veg" else _short(f["id"], bn) for f in week["foods"]],
+        protein_g_per_day=need,
+        weekly_cost_bdt=cost,
+        within_budget=week["within_budget"] if budget else None,
+    ), ["household_need", "weekly_plan"]
+
+
+def _dish_answer(dish_id: str, bn: bool) -> tuple[Advice, list[str]]:
+    c = next(x for x in build_combos()["combos"] if x["id"] == dish_id)
+    pct, boost, name = c["quality"]["pct"], c["booster"], c["dish_bn" if bn else "dish_en"]
+    foods = [_short(i["id"], bn) for i in c["items"]]
+    if bn:
+        text = f"{name}: প্রোটিনের মান {pct}% (১০০% = সম্পূর্ণ)। ".translate(_BN_DIGITS)
+        if boost:
+            text += f"২০ গ্রাম প্রোটিনের জন্য প্রায় {round(boost['grams'])} গ্রাম {_short(boost['id'], True)} যোগ করলে সম্পূর্ণ হয়। ".translate(_BN_DIGITS)
+        elif c["quality"]["band"] == "excellent":
+            text += "এটি সম্পূর্ণ প্রোটিন। "
+        text += c["why_bn"]
+    else:
+        verdict = "a complete protein" if c["quality"]["band"] == "excellent" else "good but not fully complete" if pct >= 75 else "not complete"
+        text = f"{name} is {verdict}: its protein quality is {pct}% (100% = complete). "
+        if boost:
+            text += f"For a serving with 20 g protein, about {round(boost['grams'])} g of {_short(boost['id'], False).lower()} makes it complete. "
+        text += c["why_en"]
+    if boost:
+        foods.append(_short(boost["id"], bn))
+    return Advice(answer=text, foods=foods), ["dish_quality"]
+
+
+def _swap_answer(bn: bool) -> tuple[Advice, list[str]]:
+    data = build_combos()
+    best = min((c for c in data["combos"] if c["quality"]["band"] == "excellent"), key=lambda c: c["label"]["cost_bdt"])
+    cost = best["label"]["cost_bdt"]
+    price = {a["id"]: round(a["cost_bdt"]) for a in data["animal"]}
+    if bn:
+        text = (
+            f"{best['dish_bn']} মাংস বা ডিমের মতো সম্পূর্ণ প্রোটিন দেয়। ২০ গ্রাম প্রোটিনে খরচ প্রায় ৳{round(cost)}; "
+            f"ডিমে ৳{price['egg_farm']}, মুরগিতে ৳{price['chicken_broiler']}, মাছে ৳{price['fish_pangas_rohu']}। এতে সয়া আছে।"
+        ).translate(_BN_DIGITS)
+    else:
+        text = (
+            f"{best['dish_en']} gives complete protein, like egg or meat. For 20 g of protein it costs about ৳{round(cost)}, "
+            f"against ৳{price['egg_farm']} from eggs, ৳{price['chicken_broiler']} from chicken and ৳{price['fish_pangas_rohu']} from fish. It contains soy."
+        )
+    return Advice(answer=text, foods=[_short(i["id"], bn) for i in best["items"]]), ["dish_quality"]
+
+
+def _partner_answer(food_id: str, bn: bool) -> tuple[Advice, list[str]]:
+    from backend.agent.knowledge_graph import get_graph
+
+    found = [c["id"] for c in get_graph().food_profile(food_id)["complemented_by"]]
+    familiar = ("red_lentil", "chickpea", "soy_tvp", "mung_bean", "black_gram", "white_rice", "wheat_atta")
+    partners = [f for f in familiar if f in found][:4] or found[:4]
+    listed = [_short(p, bn) for p in partners]
+    if bn:
+        text = f"{_short(food_id, True)}-এর প্রোটিনে যা কম থাকে, তা পূরণ করে: {', '.join(listed)}। একসাথে খেলে প্রোটিনের মান বাড়ে।"
+    else:
+        text = f"These foods supply what the protein in {_short(food_id, False).lower()} is short of: {', '.join(listed)}. Eaten together, the protein quality is better."
+    return Advice(answer=text, foods=listed), ["food_partners"]
+
+
+def _need_answer(bn: bool) -> tuple[Advice, list[str]]:
+    text = (
+        "দিনে সাধারণত প্রোটিন লাগে: প্রাপ্তবয়স্ক ৫০ গ্রাম, কিশোর-কিশোরী ৪৫, শিশু (৪–১৩) ২৫, বয়স্ক ৫৫, গর্ভবতী বা স্তন্যদানকারী মা ৭০ গ্রাম। "
+        if bn
+        else "Typical protein needs a day: adult 50 g, teenager 45 g, child (4-13) 25 g, older adult 55 g, pregnant or breastfeeding woman 70 g. "
     )
+    return Advice(answer=text + _NOT_MEDICAL[bn]), ["household_need"]
+
+
+def _fallback(question: str) -> tuple[Advice, list[str]]:
+    """Calculator answer to the question actually asked, and which tools it used."""
+    bn = _is_bangla(question)
+    q = _digits(question)
+
+    def says(pattern: str) -> bool:
+        return bool(re.search(pattern, q, re.IGNORECASE))
+
+    if says(_HEALTH):
+        text = (
+            "অসুস্থতা বা গর্ভাবস্থায় খাবারের পরামর্শের জন্য চিকিৎসক বা পুষ্টিবিদের সাথে কথা বলুন। এই মুহূর্তে AI পরামর্শক চালু নেই।"
+            if bn
+            else "For food advice with a health condition or pregnancy, please ask a doctor or nutritionist. The AI advisor is not available right now."
+        )
+        return Advice(answer=text), []
+    if says(_ALLERGY):
+        # Never risk naming a food someone reacts to: the step-by-step advisor filters allergens exactly.
+        text = (
+            "অ্যালার্জি থাকলে “প্রোটিন পরামর্শ” ব্যবহার করুন: ৪র্থ ধাপে সয়া, গ্লুটেন, চিনাবাদাম বা তিল বাদ দিলে সব পদ থেকে তা বাদ যাবে। এই মুহূর্তে AI পরামর্শক চালু নেই।"
+            if bn
+            else "For allergies, please use the Protein Advisor: in step 4 you can leave out soy, gluten, peanut or sesame, and every dish will avoid it. The AI advisor is not available right now."
+        )
+        return Advice(answer=text), []
+    if says(_SWAP):
+        return _swap_answer(bn)
+    has_money = any(int(n) >= 100 for n in re.findall(r"\d+", q))
+    if not has_money:
+        named = list(dict.fromkeys(f for f, words in _COMPARE_FOODS if says(words)))
+        if len(named) >= 2 and says(_COMPARE):
+            return _compare_answer(named, bn)
+        age = re.search(r"(\d+)[\s-]*(?:years?|yrs?|বছর)", q, re.IGNORECASE)
+        if says(_CHILD) and not says(r"adult|people|প্রাপ্তবয়স্ক|\d+\s*জন") and (age is None or int(age.group(1)) < 18):
+            return _child_answer(int(age.group(1)) if age else None, bn)
+        for dish_id, words in _DISH_WORDS:
+            if says(words):
+                return _dish_answer(dish_id, bn)
+        if says(_PARTNER):
+            for food_id, words in _FOOD_WORDS:
+                if says(words):
+                    return _partner_answer(food_id, bn)
+        if says(_NEED):
+            return _need_answer(bn)
+    if has_money or says(_PLAN) or says(_SOLO):
+        plan = _plan_answer(q, bn)
+        if plan:
+            return plan
+    text = (
+        "এই প্রশ্নের উত্তর এখন দিতে পারছি না, কারণ AI পরামর্শক চালু নেই। লোকসংখ্যা ও সাপ্তাহিক টাকা লিখুন (যেমন: ৪ জন, ১০০০ টাকা), অথবা খিচুড়ির মতো কোনো পদের নাম লিখুন।"
+        if bn
+        else "I can't answer that right now because the AI advisor is not available. Try telling me how many people and your weekly budget (for example: 4 people, 1000 taka), or ask about a dish such as khichuri."
+    )
+    return Advice(answer=text), []
 
 
 def ask_advisor(question: str) -> dict[str, Any]:
@@ -140,9 +404,11 @@ def ask_advisor(question: str) -> dict[str, Any]:
             return {"advice": res.output.model_dump(), "framework": "pydantic-ai", "model": model_name,
                     "tools_called": calls, "latency_ms": int((time.perf_counter() - t0) * 1000)}
         except Exception as exc:  # model or network failure: fall back, and say so
-            err = type(exc).__name__
+            err = " ".join(str(x) for x in (type(exc).__name__, getattr(exc, "status_code", None)) if x)
+            log.warning("Advisor model %s failed (%s): using the calculator answer", model_name, err)
     else:
         err = "no AI key configured"
-    return {"advice": _fallback(question).model_dump(), "framework": "pydantic-ai (deterministic fallback)",
-            "model": None, "tools_called": ["weekly_plan", "household_need"], "fallback_reason": err,
+    advice, used = _fallback(question)
+    return {"advice": advice.model_dump(), "framework": "pydantic-ai (deterministic fallback)",
+            "model": None, "tools_called": used, "fallback_reason": err,
             "latency_ms": int((time.perf_counter() - t0) * 1000)}

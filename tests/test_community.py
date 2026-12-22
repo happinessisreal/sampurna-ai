@@ -37,13 +37,52 @@ def test_price_reports_median_and_validation():
     assert foods["soy_tvp"] == {"median": 170.0, "reports": 3}
 
 
+def _workspace() -> dict[str, str]:
+    return {"X-Workspace-Key": client.post("/api/clients/workspace").json()["key"]}
+
+
 def test_client_crud():
-    c = client.post("/api/clients", json={"name": "Rina", "condition": "anaemia"}).json()
-    upd = client.put(f"/api/clients/{c['id']}", json={"name": "Rina", "notes": "follow up", "condition": "anaemia"}).json()
-    assert upd["notes"] == "follow up"
-    assert [x["id"] for x in client.get("/api/clients").json()] == [c["id"]]
-    client.delete(f"/api/clients/{c['id']}")
-    assert client.get("/api/clients").json() == []
+    h = _workspace()
+    c = client.post("/api/clients", json={"name": "Rina", "condition": "anaemia"}, headers=h).json()
+    body = {"name": "Rina", "notes": "follow up", "condition": "anaemia"}
+    assert client.put(f"/api/clients/{c['id']}", json=body, headers=h).json()["notes"] == "follow up"
+    assert [x["id"] for x in client.get("/api/clients", headers=h).json()] == [c["id"]]
+    client.delete(f"/api/clients/{c['id']}", headers=h)
+    assert client.get("/api/clients", headers=h).json() == []
+
+
+def test_clients_need_the_right_key():
+    mine, other = _workspace(), _workspace()
+    body = {"name": "Rina", "notes": "private"}
+    c = client.post("/api/clients", json=body, headers=mine).json()
+    url = f"/api/clients/{c['id']}"
+    for h in ({}, {"X-Workspace-Key": "guess"}):
+        assert client.get("/api/clients", headers=h).status_code == 401
+        assert client.post("/api/clients", json=body, headers=h).status_code == 401
+        assert client.put(url, json=body, headers=h).status_code == 401
+        assert client.delete(url, headers=h).status_code == 401
+    assert client.get("/api/clients", headers=other).json() == []
+    assert client.put(url, json=body, headers=other).status_code == 404
+    assert client.delete(url, headers=other).status_code == 404
+    assert client.get("/api/clients", headers=mine).json()[0]["notes"] == "private"
+
+
+def test_old_client_rows_are_kept_but_not_exposed():
+    import sqlite3
+
+    from backend.community import db_path
+
+    con = sqlite3.connect(db_path())
+    con.execute("CREATE TABLE clients (id TEXT PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL, "
+                "name TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', condition TEXT NOT NULL DEFAULT 'none', "
+                "plan TEXT NOT NULL DEFAULT '{}')")
+    con.execute("INSERT INTO clients (id, created, updated, name) VALUES ('old', 1, 1, 'Old')")
+    con.commit()
+    con.close()
+    assert client.get("/api/clients", headers=_workspace()).json() == []
+    con = sqlite3.connect(db_path())
+    assert con.execute("SELECT name FROM clients").fetchall() == [("Old",)]
+    con.close()
 
 
 def test_price_meta_reports_age():
@@ -64,7 +103,7 @@ def test_opencode_provider_selected(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "opencode")
     st = get_foundry_status()
     assert st.provider == "opencode" and st.configured
-    assert st.model == "muse-ember-1.1-free" and st.resource.startswith("https://opencode.ai/zen/go/")
+    assert st.model == "deepseek-v4.1-flash" and st.resource.startswith("https://opencode.ai/zen/go/")
 
 
 def test_nutrition_and_prices_mcp_tools():

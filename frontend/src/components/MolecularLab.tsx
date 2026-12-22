@@ -128,7 +128,7 @@ export function MolecularLab({ lang, result }: Props) {
                   </div>
                   <p className="mt-1 text-sm text-ink-2">{lang === 'bn' ? mol.sensory_note_bn : mol.sensory_note}</p>
                   <p className="mt-1 text-xs text-ink-3">
-                    {tr('Found in', 'পাওয়া যায়')}: {mol.source_ingredients.join(', ')}
+                    {tr('Found in', 'পাওয়া যায়')}: {mol.source_ingredients.map((n) => (lang === 'bn' && score?.items.find((i) => i.name.startsWith(n))?.name_bn.split(' (')[0]) || n).join(', ')}
                   </p>
                 </li>
               )

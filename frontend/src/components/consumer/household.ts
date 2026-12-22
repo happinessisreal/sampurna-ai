@@ -53,11 +53,16 @@ export const PER_KG: Record<MemberKind, number> = { adult: 0.8, teen: 0.85, chil
 /** Extra daily protein in pregnancy by trimester (WHO/FAO 2007): +1, +10, +31 g. */
 const TRIMESTER_EXTRA: Partial<Record<Condition, number>> = { pregnancy_t1: 1, pregnancy_t2: 10, pregnancy_t3: 31 }
 
+/** Body weights the calculator accepts; anything else is treated as not given. */
+export const MIN_KG = 10
+export const MAX_KG = 200
+
 export function memberNeed(m: Member, condition: Condition = 'none') {
-  if (condition === 'kidney') return Math.round((m.kg && m.kg > 0 ? m.kg : 55) * 0.6)
+  const kg = m.kg && m.kg >= MIN_KG && m.kg <= MAX_KG ? m.kg : 0
+  if (condition === 'kidney') return Math.round((kg || 55) * 0.6)
   const extra = TRIMESTER_EXTRA[condition]
-  if (extra !== undefined) return Math.round((m.kg && m.kg > 0 ? m.kg * 0.8 : 50) + extra)
-  return m.kg && m.kg > 0 ? Math.round(m.kg * PER_KG[m.kind]) : DEFAULT_NEED[m.kind]
+  if (extra !== undefined) return Math.round((kg ? kg * 0.8 : 50) + extra)
+  return kg ? Math.round(kg * PER_KG[m.kind]) : DEFAULT_NEED[m.kind]
 }
 
 /** The condition applies to the client: the first person in the list. */
@@ -81,9 +86,37 @@ export const PLAN_SHARE = 0.6
 export function proteinPerMeal(plan: Plan) {
   const members = effectiveMembers(plan)
   const people = Math.max(1, members.length)
-  const perMeal = (householdNeed(members, plan.condition) * PLAN_SHARE) / people / Math.max(1, plan.mealsPerDay)
-  return Math.min(40, Math.max(10, Math.round(perMeal)))
+  const meals = Math.max(1, plan.mealsPerDay)
+  const need = householdNeed(members, plan.condition) / people
+  let perMeal = (need * PLAN_SHARE) / meals
+  if (plan.condition === 'kidney') {
+    // Here the figure is a limit, not a goal: rice, vegetables, eggs and fish count towards it too.
+    perMeal = Math.min(perMeal, (need * KIDNEY_SHARE - extrasProteinPerDay(plan)) / meals - sideProteinPerMeal(plan))
+  }
+  return Math.min(40, Math.max(5, Math.round(perMeal)))
 }
+
+/** With kidney disease the whole plan stays at or below this share of the daily protein limit. */
+const KIDNEY_SHARE = 0.9
+/** Protein (g) in the rice and vegetables of one meal; rice has 7.1 g per 100 g. */
+const sideProteinPerMeal = (plan: Plan) => (plan.fullMeal ? (SIDE_RICE_G * 7.1 + SIDE_VEG_G * VEG.protein) / 100 : 0)
+/** Protein (g) a day from eggs (12.6 g per 100 g) and fish (about 17.5 g per 100 g). */
+const extrasProteinPerDay = (plan: Plan) => (plan.eggsPerWeek * EGG_G * 0.126 + plan.fishPerWeek * FISH_G * 0.175) / 7
+
+/** Percent of the daily need that the planned dishes really give (portions have a smallest and largest size). */
+export function planSharePct(plan: Plan) {
+  const members = effectiveMembers(plan)
+  const need = householdNeed(members, plan.condition)
+  return need > 0 ? Math.round((proteinPerMeal(plan) * plan.mealsPerDay * members.length * 100) / need) : 0
+}
+
+/** The same plan and spending rate for one week: the Advisor always asks about a week. */
+export const toWeek = (p: Plan): Plan =>
+  p.days === 7 ? p : { ...p, days: 7, budget: Math.round((p.budget * 7) / Math.max(1, p.days) / 10) * 10 }
+
+/** "a week" or "for 30 days", to follow an amount of money. */
+export const periodEn = (days: number) => (days === 7 ? 'a week' : `for ${days} days`)
+export const periodBn = (days: number) => (days === 7 ? 'সপ্তাহে' : `${days.toLocaleString('bn-BD')} দিনে`)
 
 export const DEFAULT_PLAN: Plan = {
   members: [{ kind: 'adult' }, { kind: 'adult' }, { kind: 'child' }, { kind: 'child' }],
@@ -129,6 +162,8 @@ export function loadPlan(key: string): Plan {
 }
 
 export const CONSUMER_KEY = 'sampurna.homePlan.v3'
+/** The visitor's own plan, kept while they look at a shared one. */
+export const OWN_PLAN_KEY = 'sampurna.homePlan.own'
 export const CLIENT_KEY = 'sampurna.clientPlan.v1'
 
 /** Protein Advisor answers that are not part of the plan itself. */
@@ -157,17 +192,6 @@ export function savePlanAndAdvisor(plan: Plan, advisor: AdvisorState) {
   } catch {
     /* storage unavailable */
   }
-}
-
-/** A familiar dish name for a recipe, from the foods it uses. */
-export function dishName(ids: string[], lang: 'bn' | 'en') {
-  const has = (id: string) => ids.includes(id)
-  const tr = (en: string, bn: string) => (lang === 'bn' ? bn : en)
-  if (has('soy_tvp')) return tr('Soya keema', 'সয়া কিমা')
-  if (has('white_rice')) return tr('Dal khichuri', 'ডাল খিচুড়ি')
-  if (has('chickpea')) return tr('Chola bhuna', 'ছোলা ভুনা')
-  if (has('wheat_atta')) return tr('Soya dal with ruti', 'সয়া ডাল ও রুটি')
-  return tr('Mixed dal', 'মিশ্র ডাল')
 }
 
 /** Approximate daily reference intakes (FAO/WHO and BIRDEM-style values, rounded). Not medical advice. */

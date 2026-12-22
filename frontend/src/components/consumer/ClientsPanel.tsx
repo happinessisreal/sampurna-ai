@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { MessageSquareText, Plus, Trash2, UserRound } from 'lucide-react'
-import { community, type ClientRecord } from '../../api'
+import { KeyRound, Lock, MessageSquareText, Plus, Trash2, UserRound } from 'lucide-react'
+import { clientList, community, type ClientRecord } from '../../api'
 import { num } from '../../fmt'
 import type { Ingredient, Lang } from '../../types'
 import { Badge, Card, CardHeader, Skeleton, btn, cx, inputCls } from '../ui'
@@ -8,8 +8,9 @@ import { CLIENT_KEY, CONDITIONS, DEFAULT_PLAN, type Plan } from './household'
 import { MealPlanner } from './MealPlanner'
 
 const BRAND_KEY = 'sampurna.nutritionist'
+const WORKSPACE_KEY = 'sampurna.workspaceKey'
 
-/** Nutritionist workspace: client list (stored on the server), notes, and each client's plan. */
+/** Nutritionist workspace: client list (stored on the server, opened by a private key), notes, and each client's plan. */
 export function ClientsPanel({
   lang,
   ingredients,
@@ -23,6 +24,16 @@ export function ClientsPanel({
   const [clients, setClients] = useState<ClientRecord[] | null>(null)
   const [active, setActive] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
+  const [wsKey, setWsKey] = useState(() => {
+    try {
+      return localStorage.getItem(WORKSPACE_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const [keyInput, setKeyInput] = useState('')
+  const [keyError, setKeyError] = useState<string | null>(null)
+  const [showKey, setShowKey] = useState(false)
   const [newName, setNewName] = useState('')
   const [brand, setBrand] = useState<{ name: string; clinic: string }>(() => {
     try {
@@ -32,19 +43,72 @@ export function ClientsPanel({
     }
   })
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pending = useRef<ClientRecord | null>(null)
+
+  const rememberKey = (key: string) => {
+    try {
+      if (key) localStorage.setItem(WORKSPACE_KEY, key)
+      else localStorage.removeItem(WORKSPACE_KEY)
+    } catch {
+      /* storage unavailable: the key lasts until the page closes */
+    }
+    setWsKey(key)
+  }
 
   useEffect(() => {
-    community
-      .clients()
+    if (!wsKey) return
+    let live = true
+    clientList
+      .list(wsKey)
       .then((c) => {
+        if (!live) return
+        setOffline(false)
         setClients(c)
         setActive((a) => a ?? c[0]?.id ?? null)
       })
-      .catch(() => {
+      .catch((e: Error) => {
+        if (!live) return
+        if (e.message.startsWith('HTTP 401')) {
+          setKeyError(tr('This key does not open a client list. Check it and try again.', 'এই চাবি দিয়ে কোনো তালিকা খোলে না। দেখে আবার চেষ্টা করুন।'))
+          setKeyInput(wsKey)
+          rememberKey('')
+          return
+        }
         setOffline(true)
         setClients([])
       })
-  }, [])
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsKey])
+
+  const openNew = async () => {
+    setKeyError(null)
+    try {
+      const { key } = await clientList.open()
+      setShowKey(true)
+      rememberKey(key)
+    } catch {
+      setKeyError(tr('Could not reach the server. Please try again.', 'সার্ভারে পৌঁছানো যায়নি। আবার চেষ্টা করুন।'))
+    }
+  }
+
+  /** Close the list on this device: forget the key and the client plans kept in this browser. */
+  const lock = () => {
+    if (!window.confirm(tr('Close this client list on this device? You will need your key to open it again.', 'এই ডিভাইসে তালিকাটি বন্ধ করবেন? আবার খুলতে চাবি লাগবে।'))) return
+    flush()
+    try {
+      for (const k of Object.keys(localStorage)) if (k.startsWith(`${CLIENT_KEY}.`)) localStorage.removeItem(k)
+    } catch {
+      /* ignore */
+    }
+    setClients(null)
+    setActive(null)
+    setShowKey(false)
+    setKeyInput('')
+    rememberKey('')
+  }
 
   useEffect(() => {
     try {
@@ -56,22 +120,30 @@ export function ClientsPanel({
 
   const current = clients?.find((c) => c.id === active) ?? null
 
+  const flush = () => {
+    clearTimeout(saveTimer.current)
+    const c = pending.current
+    pending.current = null
+    if (c)
+      clientList
+        .update(wsKey, c.id, { name: c.name, notes: c.notes, condition: c.condition, plan: c.plan })
+        .catch(() => setOffline(true))
+  }
+
   const save = (c: ClientRecord, patch: Partial<ClientRecord>) => {
     const next = { ...c, ...patch }
     setClients((list) => list?.map((x) => (x.id === c.id ? next : x)) ?? null)
+    if (pending.current && pending.current.id !== c.id) flush()
     clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => {
-      community
-        .updateClient(c.id, { name: next.name, notes: next.notes, condition: next.condition, plan: next.plan })
-        .catch(() => setOffline(true))
-    }, 800)
+    pending.current = next
+    saveTimer.current = setTimeout(flush, 800)
   }
 
   const add = async () => {
     const name = newName.trim()
     if (!name) return
     try {
-      const c = await community.createClient({ name, notes: '', condition: 'none', plan: { ...DEFAULT_PLAN, members: [{ kind: 'adult', name }] } })
+      const c = await clientList.create(wsKey, { name, notes: '', condition: 'none', plan: { ...DEFAULT_PLAN, members: [{ kind: 'adult', name }] } })
       setClients((l) => [c, ...(l ?? [])])
       setActive(c.id)
       setNewName('')
@@ -82,7 +154,21 @@ export function ClientsPanel({
 
   const remove = async (c: ClientRecord) => {
     if (!window.confirm(tr(`Delete ${c.name} and their plan?`, `${c.name} ও তার পরিকল্পনা মুছবেন?`))) return
-    await community.deleteClient(c.id).catch(() => undefined)
+    if (pending.current?.id === c.id) {
+      clearTimeout(saveTimer.current)
+      pending.current = null
+    }
+    try {
+      await clientList.remove(wsKey, c.id)
+    } catch {
+      setOffline(true)
+      return
+    }
+    try {
+      localStorage.removeItem(`${CLIENT_KEY}.${c.id}`)
+    } catch {
+      /* ignore */
+    }
     setClients((l) => l?.filter((x) => x.id !== c.id) ?? null)
     setActive((a) => (a === c.id ? null : a))
   }
@@ -99,13 +185,65 @@ export function ClientsPanel({
     <div className="space-y-6">
       <div className="no-print grid gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-8">
-          <CardHeader icon={UserRound} title={tr('Clients', 'ক্লায়েন্ট')} subtitle={tr('Saved on this server for the pilot.', 'পাইলটের জন্য এই সার্ভারে সংরক্ষিত।')} />
+          <CardHeader icon={UserRound} title={tr('Clients', 'ক্লায়েন্ট')} subtitle={tr('Private: only someone with your key can open this list.', 'ব্যক্তিগত: শুধু আপনার চাবি থাকলেই এই তালিকা খোলা যায়।')} />
+          {wsKey && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <button type="button" className={btn.secondary} aria-expanded={showKey} onClick={() => setShowKey(!showKey)}>
+                <KeyRound className="h-3.5 w-3.5" />
+                {showKey ? tr('Hide my key', 'চাবি লুকান') : tr('Show my key', 'আমার চাবি দেখুন')}
+              </button>
+              <button type="button" className={btn.secondary} onClick={lock}>
+                <Lock className="h-3.5 w-3.5" />
+                {tr('Close on this device', 'এই ডিভাইসে বন্ধ করুন')}
+              </button>
+              {showKey && (
+                <div className="w-full rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn-ink">
+                  <code className="block font-mono text-base break-all select-all">{wsKey}</code>
+                  <p className="mt-1 text-xs">
+                    {tr('Write this key down and keep it private. It opens your client list on another device. We cannot recover it if you lose it.', 'চাবিটি লিখে রাখুন, কাউকে দেবেন না। অন্য ডিভাইসে তালিকা খুলতে এটি লাগবে। হারালে আমরা ফেরত দিতে পারব না।')}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
           {offline && (
             <p className="mb-3 text-xs text-warn-ink">
               {tr('Could not reach the client list; plans are kept on this device only.', 'ক্লায়েন্ট তালিকায় পৌঁছানো যায়নি; পরিকল্পনা শুধু এই ডিভাইসে থাকবে।')}
             </p>
           )}
-          {!clients ? (
+          {!wsKey ? (
+            <div className="space-y-4">
+              <p className="text-sm text-ink-2">
+                {tr('Client names and health notes are private, so your list opens with a key. Start a new list, or enter the key you already have.', 'ক্লায়েন্টের নাম ও স্বাস্থ্যের নোট গোপনীয়, তাই তালিকা চাবি দিয়ে খোলে। নতুন তালিকা শুরু করুন, অথবা আগের চাবি দিন।')}
+              </p>
+              <button type="button" className={btn.primary} onClick={openNew}>
+                <KeyRound className="h-4 w-4" />
+                {tr('Start a private client list', 'ব্যক্তিগত তালিকা শুরু করুন')}
+              </button>
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  setKeyError(null)
+                  rememberKey(keyInput.trim())
+                }}
+              >
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder={tr('I have a key', 'আমার চাবি আছে')}
+                  aria-label={tr('Your client list key', 'আপনার তালিকার চাবি')}
+                  className={cx(inputCls, 'h-9 w-64 py-1')}
+                />
+                <button type="submit" className={btn.secondary} disabled={!keyInput.trim()}>
+                  {tr('Open my list', 'আমার তালিকা খুলুন')}
+                </button>
+              </form>
+              {keyError && <p className="text-xs text-warn-ink">{keyError}</p>}
+            </div>
+          ) : !clients ? (
             <Skeleton className="h-20" />
           ) : (
             <div className="flex flex-wrap gap-2">

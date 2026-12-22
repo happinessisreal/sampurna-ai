@@ -17,7 +17,7 @@ import {
 import { api } from '../../api'
 import { num, taka } from '../../fmt'
 import type { Audience, Combo, Lang, Section } from '../../types'
-import { CONSUMER_KEY, householdNeed, loadAdvisor, loadPlan } from '../consumer/household'
+import { CONSUMER_KEY, householdNeed, loadAdvisor, loadPlan, periodBn, periodEn } from '../consumer/household'
 import { Badge, Card, NumberBadge, Skeleton, cx } from '../ui'
 import { bandLabel } from './FoodCombos'
 
@@ -86,8 +86,8 @@ export function HomeDashboard({
                   <span className="ml-1 text-sm font-medium opacity-80">{tr('protein / day', 'প্রোটিন / দিন')}</span>
                 </span>
                 <span className="text-sm opacity-90">
-                  {advisor.who === 'self' ? tr('1 person', '১ জন') : tr(`${people} people`, `${n0(people)} জন`)} ·{' '}
-                  {tr(`${taka(plan.budget, lang)} a week`, `সপ্তাহে ${taka(plan.budget, lang)}`)}
+                  {advisor.who === 'self' ? tr('1 person', '১ জন') : tr(`${people} ${people === 1 ? 'person' : 'people'}`, `${n0(people)} জন`)} ·{' '}
+                  {tr(`${taka(plan.budget, lang)} ${periodEn(plan.days)}`, `${periodBn(plan.days)} ${taka(plan.budget, lang)}`)}
                 </span>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">

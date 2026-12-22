@@ -85,6 +85,14 @@ class VisionInspectResponse(BaseModel):
     formulation_adjustments_bn: list[str]
 
 
+def _brief_budget(brief: str) -> float | None:
+    """The taka limit written in the brief ("under 10 taka", "১৩ টাকার মধ্যে"), if any."""
+    text = brief.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+    m = re.search(r"(?:৳|tk|taka|bdt|টাকা)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:৳|টাকা|tk|taka|bdt)", text, re.I)
+    val = float(m.group(1) or m.group(2)) if m else 0.0
+    return val if 4.0 <= val <= 100.0 else None
+
+
 def _rule_parse_brief(brief: str, standard: ScoringStandard, price_tier: PriceTier) -> dict[str, Any]:
     lower = brief.lower()
     is_khichuri = any(k in lower or k in brief for k in ("khichuri", "খিচুড়ি", "garment", "গার্মেন্টস", "rmg", "canteen"))
@@ -98,15 +106,7 @@ def _rule_parse_brief(brief: str, standard: ScoringStandard, price_tier: PriceTi
     if is_gluten_free:
         excluded.append("gluten")
 
-    # Parse explicit numeric budget in brief if given (e.g. "13" / "১৩")
-    bn_digits = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-    norm_brief = brief.translate(bn_digits)
-    budget = None
-    m = re.search(r"(?:৳|tk|taka|bdt|টাকা)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:টাকা|tk|taka|bdt)", norm_brief, re.I)
-    if m:
-        val = float(m.group(1) or m.group(2))
-        if 4.0 <= val <= 100.0:
-            budget = val
+    budget = _brief_budget(brief)
 
     if is_khichuri:
         return {
@@ -184,30 +184,41 @@ def _deterministic_culinary_package(
 ) -> dict[str, Any]:
     ing_str_en = ", ".join(f"{it.grams:.1f}g {it.name.split(' (')[0]}" for it in score.items)
     ing_str_bn = ", ".join(f"{it.grams:.1f} গ্রাম {it.name_bn.split(' (')[0]}" for it in score.items)
+    cat = {i.id: i.category for i in load_ingredients().values()}
+    ids = [it.id for it in score.items]
+    soy_chunks = "soy_tvp" in ids
+    pulses = any(cat[i] == "legume" for i in ids)
+    toast = [it for it in score.items if cat[it.id] in ("cereal", "nut_seed", "fungal", "fruit_fiber", "byproduct_seed")]
+    prep_en, prep_bn = [], []
+    if soy_chunks:
+        prep_en.append("Soak the soy chunks in 85°C salted water for 6–8 minutes and squeeze dry, to reduce the beany smell.")
+        prep_bn.append("সয়াবিন বড়ি ৮৫°C গরম লবণ-পানিতে ৬–৮ মিনিট ভিজিয়ে পানি চিপে নিন (কাঁচা গন্ধ কমে)।")
+    if pulses:
+        prep_en.append("Rinse the pulses, blanch them in 85°C water for 6–8 minutes and drain, to reduce the beany smell.")
+        prep_bn.append("ডালজাতীয় উপাদান ধুয়ে ৮৫°C গরম পানিতে ৬–৮ মিনিট ব্লাঞ্চ করে পানি ঝরিয়ে নিন (কাঁচা গন্ধ কমে)।")
+    if toast:
+        prep_en.append(f"Dry-toast the {', '.join(it.name.split(' (')[0].lower() for it in toast)} for about 4 minutes for aroma.")
+        prep_bn.append(f"{', '.join(it.name_bn.split(' (')[0] for it in toast)} শুকনো প্যানে প্রায় ৪ মিনিট হালকা ভেজে নিন (ঘ্রাণ বাড়ে)।")
     doi_str = ", ".join(h.doi for h in hits if h.doi) or "10.3390/gels9120921"
 
     return {
         "molecular_summary_bn": (
             f"অপ্টিমাইজড ব্লেন্ডের হেক্সানাল অফ-নোট ঝুঁকি {sensory.beany_off_note_risk_pct:.1f}% এবং উমামি সিনার্জি {sensory.umami_synergy_score:.1f}/100। "
-            f"L-Glutamic Acid (CID 33032) ও 5'-GMP (CID 135398631) ডালের কাঁচা গন্ধ দমন করে, আর L-Cysteine (CID 5862) + D-Xylose (CID 135191) "
-            f"রান্নার সময় মেইলার্ড ঘ্রাণ তৈরি করে (সূত্র: {doi_str})।"
+            f"{' '.join(sensory.flavor_bridges_bn)} (সূত্র: {doi_str})।"
         ),
         "molecular_summary_en": (
             f"Computed hexanal off-note risk is {sensory.beany_off_note_risk_pct:.1f}% with umami synergy at {sensory.umami_synergy_score:.1f}/100. "
-            f"L-Glutamic Acid (CID 33032) and 5'-GMP (CID 135398631) suppress lipoxygenase-derived beany volatiles while L-Cysteine (CID 5862) + "
-            f"D-Xylose (CID 135191) drive Maillard meaty aromatics during pan searing (Refs: {doi_str})."
+            f"{' '.join(sensory.flavor_bridges_en)} (Refs: {doi_str})."
         ),
         "recipe_steps_bn": [
             f"সঠিক ওজনের শুকনো উপাদান প্রস্তুত করুন ({ing_str_bn} — মোট {score.total_mass_g:.1f} গ্রাম = ২০ গ্রাম সম্পূর্ণ প্রোটিন)।",
-            "সয়াবিন বড়ি বা ডালজাতীয় উপাদান থাকলে ৮৫°C গরম লবণ-পানিতে ৬–৮ মিনিট ভিজিয়ে বা ব্লাঞ্চ করে পানি ঝরিয়ে নিন (এতে হেক্সানাল অফ-নোট উল্লেখযোগ্যভাবে কমে)।",
-            "৪ মিনিট শুকনো প্যানে হালকা নেড়েচেড়ে মাশরুম/আঁশযুক্ত উপাদানের সাথে মিশিয়ে নিন; এতে মেইলার্ড প্রিকার্সর সক্রিয় হবে।",
+            *prep_bn,
             "১ চা-চামচ সরিষা বা সয়াবিন তেলে পেঁয়াজ, আদা-রসুন, জিরা ও হলুদ কষিয়ে ব্লেন্ডটি ৬–৭ মিনিট রান্না করুন — পরিবেশনের জন্য প্রস্তুত (খরচ মাত্র ৳"
             + f"{score.cost_per_20g_protein_bdt:.2f})।",
         ],
         "recipe_steps_en": [
             f"Weigh exact dry ingredients: {ing_str_en} (total {score.total_mass_g:.1f} g delivering 20.0 g complete protein).",
-            "Hydrate and blanch legume/TVP components in 85°C salted water for 6–8 minutes and squeeze dry to inactivate lipoxygenase and flush hexanal volatiles.",
-            "Dry-toast aromatics and mushroom/fiber components for 4 minutes to activate Maillard L-cysteine/xylose reactions.",
+            *prep_en,
             f"Sauté onion, ginger-garlic paste, cumin, and turmeric in 1 tsp oil; fold in the blend and cook 6–7 minutes (raw cost ৳{score.cost_per_20g_protein_bdt:.2f}, {score.co2e_per_20g_protein_g:.0f}g CO2e).",
         ],
         "industrial_process_bn": (
@@ -229,11 +240,16 @@ def _deterministic_culinary_package(
     }
 
 
-def _audit_generated_text(culinary: dict[str, Any], score: BlendScore) -> tuple[bool, list[str], list[str]]:
+def _audit_generated_text(culinary: dict[str, Any], score: BlendScore, budget: float | None = None) -> tuple[bool, list[str], list[str]]:
     """Agent 4 programmatic verifier ensuring zero fabricated numbers or omitted allergen/medical guardrails."""
     notes_en: list[str] = []
     notes_bn: list[str] = []
     passed = True
+
+    if budget is not None and score.cost_bdt > budget + 0.01:
+        passed = False
+        notes_en.append(f"FLAGGED: over budget. The brief asked for ৳{budget:.2f}; the lowest cost that meets the other limits is ৳{score.cost_bdt:.2f}.")
+        notes_bn.append(f"সতর্কতা: বাজেটের বেশি। চাওয়া হয়েছিল ৳{budget:.2f}; অন্য শর্ত মেনে সর্বনিম্ন খরচ ৳{score.cost_bdt:.2f}।")
 
     combined_text = json.dumps(culinary, ensure_ascii=False)
     forbidden_medical = ("cures", "treats diabetes", "prevents cancer", "সারে", "ক্যান্সার প্রতিরোধ")
@@ -398,6 +414,9 @@ def run_four_agent_formulation(req: FormulateAgentRequest) -> FormulateAgentResp
     )
     opt_res = optimize_blend(opt_req)
     relaxed_note = ""
+    if not opt_res.feasible and opt_req.include_ids:
+        # Suggested ingredients give way before the customer's budget does.
+        opt_res = optimize_blend(opt_req.model_copy(update={"mode": "cheapest", "include_ids": []}))
     if not opt_res.feasible:
         # Gracefully relax budget cap once while keeping nutrition & allergen constraints intact
         opt_res = optimize_blend(opt_req.model_copy(update={"max_budget_bdt": None}))
@@ -489,7 +508,7 @@ def run_four_agent_formulation(req: FormulateAgentRequest) -> FormulateAgentResp
 
     # --- AGENT 4: RESPONSIBLE-AI VERIFICATION AUDITOR ---
     t0 = time.perf_counter()
-    audit_ok, audit_en, audit_bn = _audit_generated_text(culinary, score)
+    audit_ok, audit_en, audit_bn = _audit_generated_text(culinary, score, _brief_budget(req.brief))
     baselines = compare_to_baselines(score, standard=score.standard, price_tier=score.price_tier)
     t4_ms = max(1, int((time.perf_counter() - t0) * 1000))
     trace.append(

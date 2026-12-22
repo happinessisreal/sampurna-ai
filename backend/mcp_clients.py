@@ -2,11 +2,14 @@
 
 Run: uv run python -m backend.mcp_clients
 Client records hold health notes: run this server only on the nutritionist's own
-machine, over stdio. It reads and writes the same SQLite database as the web app.
+machine, over stdio. It reads and writes the same SQLite database as the web app. Set
+SAMPURNA_WORKSPACE_KEY to the key from the web app to work on that client list; without it,
+records are kept in a separate local list that the web app does not show.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any, Literal
 
 try:
@@ -14,15 +17,27 @@ try:
 except ImportError:  # pragma: no cover — fallback for mcp<2
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-from backend.community import ClientIn, create_client as db_create, list_clients as db_list, update_client as db_update
+from fastapi import Response
+
+from backend import community
+from backend.community import ClientIn
 from backend.mcp_nutrition import PLAN_SHARE, person_need
 
 mcp = MCPServer("sampurna-clients-mcp")
 Condition = Literal["none", "anaemia", "diabetes", "kidney", "pregnancy_t1", "pregnancy_t2", "pregnancy_t3"]
 
 
+def _owner() -> str:
+    key = os.environ.get("SAMPURNA_WORKSPACE_KEY", "").strip()
+    return community.workspace(key) if key else ""
+
+
+def _all() -> list[dict[str, Any]]:
+    return community.list_clients(_owner(), Response())
+
+
 def _find(client_id: str) -> dict[str, Any]:
-    for c in db_list():
+    for c in _all():
         if c["id"] == client_id:
             return c
     raise ValueError(f"No client with id {client_id}")
@@ -31,7 +46,7 @@ def _find(client_id: str) -> dict[str, Any]:
 @mcp.tool()
 def list_clients() -> list[dict]:
     """All clients: id, name, condition and when they were last updated (no notes)."""
-    return [{k: c[k] for k in ("id", "name", "condition", "updated")} for c in db_list()]
+    return [{k: c[k] for k in ("id", "name", "condition", "updated")} for c in _all()]
 
 
 @mcp.tool()
@@ -43,16 +58,15 @@ def get_client(client_id: str) -> dict:
 @mcp.tool()
 def create_client(name: str, condition: Condition = "none", notes: str = "") -> dict:
     """Add a client. Writes to the app database."""
-    return db_create(ClientIn(name=name, condition=condition, notes=notes))
+    return community.create_client(ClientIn(name=name, condition=condition, notes=notes), _owner())
 
 
 @mcp.tool()
 def update_client_notes(client_id: str, notes: str, condition: Condition | None = None) -> dict:
     """Replace a client's notes (and optionally their condition). Writes to the app database."""
     c = _find(client_id)
-    return db_update(
-        client_id, ClientIn(name=c["name"], notes=notes, condition=condition or c["condition"], plan=c["plan"])
-    )
+    body = ClientIn(name=c["name"], notes=notes, condition=condition or c["condition"], plan=c["plan"])
+    return community.update_client(client_id, body, _owner())
 
 
 @mcp.tool()

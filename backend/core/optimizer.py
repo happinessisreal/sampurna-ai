@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import queue
+import threading
+from concurrent.futures import Future
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -17,6 +20,37 @@ from backend.core.data import (
     load_reference_patterns,
 )
 from backend.core.scoring import BlendScore, score_blend
+
+_solver_jobs: queue.SimpleQueue[tuple[dict[str, Any], Future]] = queue.SimpleQueue()
+_solver_lock = threading.Lock()
+_solver_thread: threading.Thread | None = None
+
+
+def _solver_loop() -> None:
+    while True:
+        kwargs, fut = _solver_jobs.get()
+        try:
+            fut.set_result(linprog(**kwargs))
+        except BaseException as exc:  # noqa: BLE001 — hand every failure to the caller
+            fut.set_exception(exc)
+
+
+def _linprog(**kwargs: Any) -> Any:
+    """Run SciPy's solver on one permanent thread.
+
+    HiGHS keeps a worker pool tied to the thread that called it. The web server uses short-lived
+    threads, and when one ended HiGHS could wait for its pool forever while holding Python's lock,
+    which froze the whole server. A thread that never ends avoids that.
+    """
+    global _solver_thread
+    with _solver_lock:
+        if _solver_thread is None or not _solver_thread.is_alive():
+            _solver_thread = threading.Thread(target=_solver_loop, name="highs-solver", daemon=True)
+            _solver_thread.start()
+    fut: Future = Future()
+    _solver_jobs.put((kwargs, fut))
+    return fut.result(timeout=30)
+
 
 OptimizationMode = Literal[
     "cheapest",
@@ -246,8 +280,8 @@ def _solve_lp(
     if use_aux_s:
         bounds.append((0.0, 1.5))
 
-    res = linprog(
-        c,
+    res = _linprog(
+        c=c,
         A_ub=np.vstack(ineq_rows),
         b_ub=np.array(ineq_rhs, dtype=float),
         A_eq=A_eq,
