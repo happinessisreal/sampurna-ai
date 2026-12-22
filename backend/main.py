@@ -175,7 +175,7 @@ def health() -> dict[str, Any]:
         "mcp_tools": get_mcp_manifest()["tool_count"],
         # Is the server ready for a pilot? False means sign-ups are lost on the next deploy / cannot be read.
         "pilot": {
-            "data_survives_deploys": bool(os.getenv("SAMPURNA_DB", "").strip()),
+            "data_survives_deploys": bool(os.getenv("PILOT_DB_URL", "").strip() or os.getenv("SAMPURNA_DB", "").strip()),
             "signups_readable": bool(os.getenv("PILOT_ADMIN_TOKEN", "").strip()),
         },
     }

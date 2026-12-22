@@ -95,7 +95,7 @@ def _tools() -> list[Any]:
 
 def _agent():
     from openai import AsyncOpenAI
-    from pydantic_ai import Agent, PromptedOutput
+    from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext
     from pydantic_ai.models.openai import OpenAIChatModel
     from pydantic_ai.providers.openai import OpenAIProvider
 
@@ -105,8 +105,25 @@ def _agent():
     key = os.getenv("OPENCODE_API_KEY" if st.provider == "opencode" else "NEBIUS_API_KEY", "").strip()
     headers = {"x-opencode-session": _OPENCODE_SESSION} if st.provider == "opencode" else None
     client = AsyncOpenAI(base_url=st.resource, api_key=key, default_headers=headers, timeout=90)
-    model = OpenAIChatModel(st.model, provider=OpenAIProvider(openai_client=client))
-    return Agent(model, output_type=PromptedOutput(Advice), instructions=INSTRUCTIONS, tools=_tools()), st.model
+    model = OpenAIChatModel(st.model, provider=OpenAIProvider(openai_client=client),
+                            # Forced JSON mode makes DeepSeek answer at once instead of calling the tools.
+                            profile={"supports_json_object_output": False})
+    agent = Agent(model, output_type=PromptedOutput(Advice), instructions=INSTRUCTIONS, tools=_tools(), retries=3)
+
+    @agent.output_validator
+    def finished(ctx: RunContext[None], out: Advice) -> Advice:
+        """No empty or "let me look that up" answers, and no figures that did not come from a tool."""
+        used_tool = any(p.part_kind == "tool-call" for m in ctx.messages for p in m.parts)
+        if len(out.answer.strip()) < 20:
+            raise ModelRetry("The answer is empty. Write the complete answer.")
+        if not used_tool and (ctx.retry == 0 or re.search(r"[0-9০-৯]", out.answer)):
+            raise ModelRetry(
+                "No tool was called. If the question needs any number, call the tools now and answer from their results. "
+                "Otherwise give the complete final answer, without numbers and without saying you will look something up."
+            )
+        return out
+
+    return agent, st.model
 
 
 _BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")

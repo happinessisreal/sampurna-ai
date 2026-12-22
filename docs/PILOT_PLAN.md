@@ -58,7 +58,7 @@ The endpoint is switched off (404) unless `PILOT_ADMIN_TOKEN` is set on the serv
 
 ### Prepare the live server (once, before inviting anyone)
 
-Pilot data lives in SQLite (`$SAMPURNA_DB`, default `data/sampurna.db` inside the container). **A container's local disk is replaced on every new revision**, so without a mounted share, sign-ups and client lists disappear on the next deploy. This script adds the share, creates the admin token and limits the app to one replica:
+Pilot data lives in one SQLite file. **A container's own disk is replaced on every deploy**, so the live app keeps the file in Azure Blob Storage (`backend/remote_db.py`): it is read when it changes and stored after every write. The first command sets this up; the second creates the team's admin token:
 
 ```powershell
 ./scripts/setup_pilot_azure.ps1 -StorageAccount <unique-lowercase-name>

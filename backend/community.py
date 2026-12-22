@@ -36,6 +36,7 @@ from typing import Annotated, Any, Iterator, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 
+from backend import remote_db
 from backend.core.data import DATA_DIR, load_ingredients
 from backend.dishes import week_plan
 
@@ -79,6 +80,18 @@ def db_path() -> Path:
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
+    with remote_db.session(db_path()):
+        with _open() as con:
+            before = con.total_changes
+            yield con
+            con.commit()
+            changed = con.total_changes != before
+        if changed and remote_db.url():
+            remote_db.push(db_path())
+
+
+@contextmanager
+def _open() -> Iterator[sqlite3.Connection]:
     con = sqlite3.connect(db_path())
     con.row_factory = sqlite3.Row
     try:
@@ -87,7 +100,6 @@ def connect() -> Iterator[sqlite3.Connection]:
             # Databases from before private workspaces: old rows get no owner, so no key opens them.
             con.execute("ALTER TABLE clients ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
         yield con
-        con.commit()
     finally:
         con.close()
 

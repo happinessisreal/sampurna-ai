@@ -3,9 +3,10 @@
   One-time setup that makes the live app ready for the pilot. Run it once, before inviting anyone.
 
 .DESCRIPTION
-  1. Creates an Azure Files share and mounts it at /mnt/data, so sign-ups, check-ins and client
-     lists survive deploys (SAMPURNA_DB=/mnt/data/sampurna.db).
-  2. Limits the app to one replica: SQLite on a network share must have a single writer.
+  1. Creates a private storage account that holds the pilot database, so sign-ups, check-ins and
+     client lists survive deploys. Overwritten copies can be recovered for 14 days.
+  2. Gives the app an address (PILOT_DB_URL, kept as a secret) that opens only that one file.
+     It stops working after a year: run the script again with the same name before then.
   3. With -AdminToken only: creates PILOT_ADMIN_TOKEN, which the team needs to read sign-ups.
      It is printed once. Run it later with -AdminToken alone to add or replace the token.
 
@@ -16,9 +17,8 @@
 param(
   [string]$App = "sampurna-ai",
   [string]$ResourceGroup = "sampurna-ai-rg",
-  [string]$Environment = "sampurna-env",
   [string]$StorageAccount,  # 3-24 lowercase letters and digits, globally unique
-  [string]$Share = "sampurna-data",
+  [string]$Container = "pilot",
   [switch]$AdminToken
 )
 $ErrorActionPreference = "Stop"
@@ -31,33 +31,25 @@ function Invoke-Az {
 if (-not $StorageAccount -and -not $AdminToken) { throw "Give -StorageAccount <name>, -AdminToken, or both." }
 
 if ($StorageAccount) {
-  $current = Invoke-Az containerapp show -n $App -g $ResourceGroup -o json | Out-String | ConvertFrom-Json
-  if ($current.properties.template.volumes) { throw "$App already has a volume. Check it in the Azure portal before running this again." }
-
   $location = Invoke-Az group show -n $ResourceGroup --query location -o tsv
-  Write-Host "Creating storage account $StorageAccount in $location ..."
+  Write-Host "Setting up storage account $StorageAccount in $location ..."
+  Invoke-Az provider register -n Microsoft.Storage --wait -o none
   Invoke-Az storage account create -n $StorageAccount -g $ResourceGroup -l $location --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 --allow-blob-public-access false -o none
-  Invoke-Az storage share-rm create --storage-account $StorageAccount -g $ResourceGroup -n $Share --quota 5 -o none
+  Invoke-Az storage account blob-service-properties update --account-name $StorageAccount -g $ResourceGroup --enable-delete-retention true --delete-retention-days 14 -o none
   $key = Invoke-Az storage account keys list -n $StorageAccount -g $ResourceGroup --query "[0].value" -o tsv
-  Invoke-Az containerapp env storage set -n $Environment -g $ResourceGroup --storage-name $Share --azure-file-account-name $StorageAccount --azure-file-account-key $key --azure-file-share-name $Share --access-mode ReadWrite -o none
-
-  # Change only the volume, its mount, one setting and the replica limit; keep the rest of the template.
-  $t = $current.properties.template
-  $t | Add-Member -Force volumes @(@{ name = "data"; storageType = "AzureFile"; storageName = $Share; mountOptions = "nobrl" })
-  $c = $t.containers[0]
-  $c | Add-Member -Force volumeMounts @(@{ volumeName = "data"; mountPath = "/mnt/data" })
-  $c.env = @($c.env | Where-Object { $_.name -ne "SAMPURNA_DB" }) + @(@{ name = "SAMPURNA_DB"; value = "/mnt/data/sampurna.db" })
-  $t.scale.maxReplicas = 1
-  $t.revisionSuffix = ""
-  $file = Join-Path ([IO.Path]::GetTempPath()) "sampurna-app.json"
+  Invoke-Az storage container create -n $Container --account-name $StorageAccount --account-key $key -o none
+  $expiry = (Get-Date).ToUniversalTime().AddYears(1).ToString("yyyy-MM-ddTHH:mmZ")
+  $sas = Invoke-Az storage blob generate-sas --account-name $StorageAccount --account-key $key -c $Container -n sampurna.db --permissions rcw --expiry $expiry --https-only -o tsv
+  # The address contains "&", which az on Windows cannot take on the command line, so pass it in a file.
+  $file = [IO.Path]::GetTempFileName()
   try {
-    # JSON is valid YAML, which is what --yaml reads.
-    [IO.File]::WriteAllText($file, (@{ properties = @{ template = $t } } | ConvertTo-Json -Depth 30))
-    Invoke-Az containerapp update -n $App -g $ResourceGroup --yaml $file -o none
+    [IO.File]::WriteAllText($file, "pilot-db-url=https://$StorageAccount.blob.core.windows.net/$Container/sampurna.db?$sas")
+    Invoke-Az containerapp secret set -n $App -g $ResourceGroup --secrets "@$file" -o none
   } finally {
     Remove-Item $file -ErrorAction SilentlyContinue
   }
-  Write-Host "Storage is set up. /api/health should show pilot.data_survives_deploys = true."
+  Invoke-Az containerapp update -n $App -g $ResourceGroup --set-env-vars "PILOT_DB_URL=secretref:pilot-db-url" --revision-suffix ("d" + (Get-Date -Format "MMddHHmmss")) -o none
+  Write-Host "Storage is set up until $expiry. /api/health should show pilot.data_survives_deploys = true."
 }
 
 if ($AdminToken) {
