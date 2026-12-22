@@ -53,6 +53,7 @@ INSTRUCTIONS = (
     "or grams. The planned dishes give about 60% of the protein need on purpose; the other meals and foods of the day "
     "give the rest, so never call the plan short of protein or tell people to add more. Answer only what was asked, in at "
     "most 4 short sentences of everyday words: no amino-acid names, say 'complete' instead of scores of 100% or more, "
+    "dal with rice alone is nearly complete, not complete, "
     "and use simple food names (soya chunks, red lentils) without brackets. Answer in the language of the question. Say it is general guidance, not medical advice, if health "
     "conditions come up."
 )
@@ -420,8 +421,25 @@ def _fallback(question: str) -> tuple[Advice, list[str]]:
     return Advice(answer=text), []
 
 
+_KIDNEY = r"kidney|renal|dialysis|creatinine|কিডনি|ডায়ালাইসিস|ডায়ালিসিস|ক্রিয়েটিনিন"
+
+
+def _kidney_answer(bn: bool) -> Advice:
+    """Fixed wording, no amounts: with kidney disease the usual protein figures can do harm."""
+    return Advice(answer=(
+        "কিডনি রোগে কতটা প্রোটিন ও ডাল খাওয়া নিরাপদ, তা রোগের পর্যায় ও ডায়ালাইসিসের ওপর নির্ভর করে। অনেকের ক্ষেত্রে সাধারণ মানুষের চেয়ে কম খেতে হয়। "
+        "তাই এখানে কোনো পরিমাণ বলছি না: আপনার চিকিৎসক বা পুষ্টিবিদের কাছ থেকে দৈনিক সীমা জেনে নিন, আর তাঁদের না বলে প্রোটিন বাড়াবেন না বা কমাবেন না।"
+        if bn
+        else "With kidney disease, how much protein and dal is safe depends on the stage of the disease and on dialysis, and many people need less than usual. "
+        "So we don't give amounts here: ask your doctor or dietitian for your daily limit, and don't eat more or less protein without checking with them."
+    ))
+
+
 def ask_advisor(question: str) -> dict[str, Any]:
     t0 = time.perf_counter()
+    if re.search(_KIDNEY, unicodedata.normalize("NFC", question), re.IGNORECASE):
+        return {"advice": _kidney_answer(_is_bangla(question)).model_dump(), "framework": "fixed safety answer",
+                "model": None, "tools_called": [], "latency_ms": int((time.perf_counter() - t0) * 1000)}
     agent, model_name = _agent()
     if agent is not None:
         try:

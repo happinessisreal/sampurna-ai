@@ -36,7 +36,8 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
     ask(q)
   }
   const a = res?.advice
-  const usedAi = res && !res.framework.includes('fallback')
+  const usedAi = Boolean(res?.model)
+  const safety = res?.framework === 'fixed safety answer'
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -97,7 +98,9 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
             <Badge tone={usedAi ? 'brand' : 'neutral'} icon={ShieldCheck}>
               {usedAi
                 ? tr('AI answer · numbers from our calculator', 'AI উত্তর · সংখ্যাগুলো আমাদের হিসাব-যন্ত্র থেকে')
-                : tr('Calculator answer (AI not available)', 'হিসাব-যন্ত্রের উত্তর (AI চালু নেই)')}
+                : safety
+                  ? tr('Safety advice', 'নিরাপত্তা পরামর্শ')
+                  : tr('Calculator answer (AI not available)', 'হিসাব-যন্ত্রের উত্তর (AI চালু নেই)')}
             </Badge>
           </div>
           <p className="mt-3 text-base leading-relaxed whitespace-pre-line text-ink">{a.answer}</p>

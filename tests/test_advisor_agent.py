@@ -43,3 +43,11 @@ def test_stalling_reply_is_sent_back_until_the_tools_are_used(monkeypatch, stall
 def test_invented_numbers_fall_back_to_the_calculator(monkeypatch):
     r, _ = run(monkeypatch, [say("Khichuri is about 80% complete, I think.")])
     assert r["model"] is None and "95%" in r["advice"]["answer"]
+
+
+@pytest.mark.parametrize("q", ["I have kidney disease, how much dal can I eat?", "আমার কিডনি রোগ, কতটা ডাল খেতে পারি?", "বাবার ডায়ালাইসিস চলছে, প্রোটিন কত লাগবে?"])
+def test_kidney_questions_never_reach_the_ai_and_get_no_amounts(monkeypatch, q):
+    monkeypatch.setattr(advisor_agent, "_agent", lambda: pytest.fail("asked the AI"))
+    a = advisor_agent.ask_advisor(q)["advice"]
+    assert not any(ch.isdigit() for ch in a["answer"])
+    assert a["protein_g_per_day"] is None and not a["foods"]
