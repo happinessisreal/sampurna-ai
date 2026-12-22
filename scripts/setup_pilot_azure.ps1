@@ -28,6 +28,17 @@ function Invoke-Az {
   $out
 }
 
+# Just after a secret is saved, Azure can briefly report the app without its containers, and "update" then crashes.
+function Wait-App {
+  foreach ($i in 1..24) {
+    $a = Invoke-Az containerapp show -n $App -g $ResourceGroup -o json | Out-String | ConvertFrom-Json
+    if ($a.properties.provisioningState -eq "Succeeded" -and $a.properties.template.containers) { return }
+    Start-Sleep 5
+  }
+  throw "$App did not settle in two minutes. Check it in the Azure portal, then run this again."
+}
+$stamp = Get-Date -Format "yyyyMMddHHmmss"  # a changed setting restarts the app, so a renewed secret is picked up
+
 if (-not $StorageAccount -and -not $AdminToken) { throw "Give -StorageAccount <name>, -AdminToken, or both." }
 
 if ($StorageAccount) {
@@ -48,7 +59,8 @@ if ($StorageAccount) {
   } finally {
     Remove-Item $file -ErrorAction SilentlyContinue
   }
-  Invoke-Az containerapp update -n $App -g $ResourceGroup --set-env-vars "PILOT_DB_URL=secretref:pilot-db-url" --revision-suffix ("d" + (Get-Date -Format "MMddHHmmss")) -o none
+  Wait-App
+  Invoke-Az containerapp update -n $App -g $ResourceGroup --set-env-vars "PILOT_DB_URL=secretref:pilot-db-url" "PILOT_DB_SET=$stamp" -o none
   Write-Host "Storage is set up until $expiry. /api/health should show pilot.data_survives_deploys = true."
 }
 
@@ -58,8 +70,8 @@ if ($AdminToken) {
   $rng.GetBytes($bytes)
   $token = -join ($bytes | ForEach-Object { $_.ToString("x2") })
   Invoke-Az containerapp secret set -n $App -g $ResourceGroup --secrets "pilot-admin-token=$token" -o none
-  # The new revision name makes the app restart, so a replaced token takes effect at once.
-  Invoke-Az containerapp update -n $App -g $ResourceGroup --set-env-vars "PILOT_ADMIN_TOKEN=secretref:pilot-admin-token" --revision-suffix ("t" + (Get-Date -Format "MMddHHmmss")) -o none
+  Wait-App
+  Invoke-Az containerapp update -n $App -g $ResourceGroup --set-env-vars "PILOT_ADMIN_TOKEN=secretref:pilot-admin-token" "PILOT_TOKEN_SET=$stamp" -o none
   Write-Host "/api/health should show pilot.signups_readable = true."
   Write-Host "PILOT_ADMIN_TOKEN (save it in a password manager; it is not shown again):"
   Write-Host $token
