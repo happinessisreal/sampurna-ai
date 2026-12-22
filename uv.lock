@@ -1851,6 +1851,7 @@ dependencies = [
     { name = "anthropic" },
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "kuzu" },
     { name = "mcp" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1870,7 +1871,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pytest" },
 ]
 
@@ -1879,6 +1879,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=0.45.0" },
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "httpx", specifier = ">=0.27.2" },
     { name = "kuzu", specifier = ">=0.11.3" },
     { name = "mcp", specifier = ">=1.2.0" },
     { name = "numpy", specifier = ">=2.1.0" },
@@ -1895,10 +1896,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "httpx", specifier = ">=0.27.2" },
-    { name = "pytest", specifier = ">=8.3.0" },
-]
+dev = [{ name = "pytest", specifier = ">=8.3.0" }]
 
 [[package]]
 name = "scikit-learn"

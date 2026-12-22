@@ -85,6 +85,16 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Start the built image and check it before it goes live
+        run: |
+          docker run -d --name smoke -p 8000:8000 "$ACR_LOGIN_SERVER/sampurna-ai:${{ github.sha }}"
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8000/api/health && curl -sf http://127.0.0.1:8000/api/pilot/summary; then exit 0; fi
+            sleep 3
+          done
+          echo "The image does not start: not deploying"; docker logs smoke | tail -50
+          exit 1
+
       - name: Store AI key as a Container App secret (DeepSeek via OpenCode Go)
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
