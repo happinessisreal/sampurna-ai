@@ -50,5 +50,5 @@ running app, *code* = changed and compiled only.
 
 ## Not tested
 
-Live AI answers, offline use, printing, read-aloud, photo upload, QR scanning, developer tools, dish feedback,
+Offline use, printing, read-aloud, photo upload, QR scanning, developer tools, dish feedback,
 price reporting and canteen head-counts.

@@ -50,7 +50,10 @@ INSTRUCTIONS = (
     "household_need for protein needs, weekly_plan for the cheapest complete-protein shopping list and cost "
     "(the cost covers the protein dish, rice and vegetables; say so), dish_quality for how complete a home dish is, "
     "cheapest_foods for prices and food_partners to explain which foods complete each other. Never invent prices "
-    "or grams. Answer in the language of the question. Say it is general guidance, not medical advice, if health "
+    "or grams. The planned dishes give about 60% of the protein need on purpose; the other meals and foods of the day "
+    "give the rest, so never call the plan short of protein or tell people to add more. Answer only what was asked, in at "
+    "most 4 short sentences of everyday words: no amino-acid names, say 'complete' instead of scores of 100% or more, "
+    "and use simple food names (soya chunks, red lentils) without brackets. Answer in the language of the question. Say it is general guidance, not medical advice, if health "
     "conditions come up."
 )
 
@@ -80,8 +83,14 @@ def _tools() -> list[Any]:
         ]
 
     def cheapest_foods(limit: int = 6) -> list[dict]:
-        """Plant foods with the lowest cost per 100 g protein (shop and TCB prices, BDT/kg)."""
-        return list_food_prices("protein_cost")[: max(1, min(limit, 14))]
+        """Plant foods with the lowest cost per 100 g protein (shop and TCB prices, BDT/kg), then egg, chicken, beef and
+        fish at shop prices to compare."""
+        animal = [
+            {"name": i.name, "name_bn": i.name_bn, "price_bdt_per_kg": i.price_bdt_per_kg_open,
+             "bdt_per_100g_protein": round(i.price_bdt_per_kg_open / i.protein_g_per_100g * 10, 1)}
+            for i in load_ingredients().values() if i.is_baseline
+        ]
+        return list_food_prices("protein_cost")[: max(1, min(limit, 14))] + animal
 
     def food_partners(food_id: str) -> dict:
         """Which amino acid a food (e.g. white_rice, red_lentil) is short of and which foods fill the gap."""
