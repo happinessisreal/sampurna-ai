@@ -12,9 +12,9 @@ import { CONSUMER_KEY, loadPlan } from '../consumer/household'
 import type { Avoid, NutrientId } from '../track/foods'
 import { ITEMS, LOW, dailyNeeds, gaps, itemById, suggestFoods, sumEntries, type Profile } from '../track/nutrition'
 import { NUTRIENTS, trackedPeople } from '../track/NutritionTracker'
+import { TYPICAL, countOnce, foodsIn } from './report'
 
 const SHOWN: NutrientId[] = ['kcal', 'protein', 'iron', 'calcium', 'vita', 'vitc', 'folate', 'zinc', 'fibre']
-const TYPICAL: Profile = { name: '', sex: 'female', age: 30, activity: 'moderate', stage: 'none', health: 'none', avoid: [] }
 /** Tracker food -> the food on the weekly shopping list. */
 const MARKET: Record<string, string> = {
   rice: 'white_rice', ruti: 'wheat_atta', lentils: 'red_lentil', mung: 'mung_bean', mashkalai: 'black_gram', chickpeas: 'chickpea',
@@ -25,9 +25,8 @@ const MARKET: Record<string, string> = {
 export function PhotoReport({ lang, scan, onNavigate }: { lang: Lang; scan: ScanResult; onNavigate: (s: Section) => void }) {
   const tr = (en: string, bn: string) => (lang === 'bn' ? bn : en)
   const n0 = (v: number) => num(v, lang)
-  const found = scan.items.filter((i) => i.id && itemById.has(i.id)).map((i) => i.id!)
   const unknown = scan.items.filter((i) => !i.id)
-  const [ids, setIds] = useState<string[]>(found)
+  const [ids, setIds] = useState<string[]>(() => foodsIn(scan))
   const [buy, setBuy] = useState<string[]>([])
   const [saved, setSaved] = useState<'home' | 'buy' | null>(null)
   const [people] = useState(trackedPeople)
@@ -95,7 +94,12 @@ export function PhotoReport({ lang, scan, onNavigate }: { lang: Lang; scan: Scan
           <select
             aria-label={tr('Add a food', 'খাবার যোগ করুন')}
             value=""
-            onChange={(e) => setIds([...ids, e.target.value])}
+            onChange={(e) => {
+              const id = e.target.value
+              // Adding a whole dish replaces the rice and dal already listed. A single food is added as asked.
+              const isDish = itemById.get(id)?.group === 'meal'
+              setIds(isDish && !menu ? countOnce([id, ...ids]) : [...ids, id])
+            }}
             className="h-9 rounded-full border border-line-strong bg-surface px-3 text-xs text-ink-2"
           >
             <option value="">{tr('+ Add a food', '+ খাবার যোগ করুন')}</option>

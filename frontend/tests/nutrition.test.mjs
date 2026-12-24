@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as N from '../src/components/track/nutrition.ts'
 import { FOODS, MEALS } from '../src/components/track/foods.ts'
+import { TYPICAL, advisorReport, countOnce, foodsIn } from '../src/components/home/report.ts'
 
 const person = (p) => ({ name: '', sex: 'female', age: 30, activity: 'moderate', stage: 'none', health: 'none', avoid: [], ...p })
 
@@ -71,4 +72,36 @@ test('suggestions close the gap and leave out foods the person avoids', () => {
   for (const k of ['protein', 'iron', 'calcium', 'zinc'])
     for (const s of N.suggestFoods(k, needs, ['soy', 'milk', 'egg', 'fish', 'peanut'], 9))
       assert.ok(!s.item.avoid.length, `${k}: ${s.item.id}`)
+})
+
+const scanOf = (kind, ...ids) => ({ kind, items: ids.map((id) => ({ id, name_en: 'x', name_bn: 'x' })) })
+
+test('a photo never counts the same rice or dal twice', () => {
+  const same = (ids, want) => assert.deepEqual(countOnce(ids), want, ids.join())
+  same(['rice', 'cucumber', 'lal_shak', 'm_cholar_dal_bhat'], ['cucumber', 'lal_shak', 'm_cholar_dal_bhat'])
+  same(['rice', 'lentils', 'm_khichuri', 'egg'], ['m_khichuri', 'egg'])
+  same(['m_cholar_dal_bhat', 'm_khichuri'], ['m_khichuri'])
+  same(['m_fish_bhat', 'm_egg_bhat'], ['m_fish_bhat', 'egg'])
+  same(['m_dal_bhat', 'm_thin_dal'], ['m_dal_bhat'])
+  // Real extras stay: a full bhorta beside the few potatoes in a curry, and ruti beside rice.
+  same(['m_fish_bhat', 'm_alu_bhorta', 'm_dal_ruti'], ['m_fish_bhat', 'm_alu_bhorta', 'm_dal_ruti'])
+  same(['rice', 'rui', 'm_thin_dal', 'potato'], ['rice', 'rui', 'm_thin_dal', 'potato'])
+  for (const a of MEALS)
+    for (const b of MEALS) {
+      const rice = countOnce(['rice', a.id, b.id]).filter((id) => id === 'rice' || MEALS.find((m) => m.id === id)?.parts.some(([f]) => f === 'rice'))
+      assert.equal(rice.length, 1, `${a.id} ${b.id}`)
+    }
+  // A menu is a list to choose from, so its dishes all stay.
+  assert.deepEqual(foodsIn(scanOf('menu', 'm_fish_bhat', 'm_egg_bhat', null, 'gone')), ['m_fish_bhat', 'm_egg_bhat'])
+})
+
+test('the advisor is told the same figures as the report shows', () => {
+  const r = advisorReport(scanOf('meal', 'rice', 'm_khichuri', 'cucumber'), TYPICAL)
+  assert.deepEqual(r.foods, ['m_khichuri', 'cucumber'])
+  const totals = N.sumEntries(r.foods.map((id) => ({ id, n: 1 })))
+  const needs = N.dailyNeeds(TYPICAL)
+  assert.equal(r.need_pct.iron, Math.round((totals.iron / needs.iron) * 100))
+  assert.deepEqual(r.low, N.gaps(totals, needs))
+  assert.equal(advisorReport(scanOf('other'), TYPICAL), undefined)
+  assert.deepEqual(advisorReport(scanOf('meal', 'rice'), { ...TYPICAL, health: 'kidney' }), { foods: ['rice'], need_pct: {}, low: [] })
 })

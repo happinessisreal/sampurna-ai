@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.agent.advisor_agent import PhotoReport
 from backend.agent.food_scan import read_image
 from backend.agent.food_scan import router as scan_router
 from backend.agent.llm_client import get_foundry_status
@@ -212,6 +213,7 @@ def papers(q: str | None = None, top_k: int = 4) -> dict[str, Any]:
 class AdvisorIn(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     image: str | None = Field(default=None, max_length=4_000_000, description="Optional picture as a data URL")
+    report: PhotoReport | None = Field(default=None, description="The app's own figures for the foods in the picture")
 
 
 @app.post("/api/advisor")
@@ -219,7 +221,7 @@ def advisor(body: AdvisorIn) -> dict[str, Any]:
     """Pydantic AI protein-advisor agent that calls Sampurna's planning, price and knowledge-graph tools."""
     from backend.agent.advisor_agent import ask_advisor
 
-    return ask_advisor(body.question.strip(), read_image(body.image) if body.image else None)
+    return ask_advisor(body.question.strip(), read_image(body.image) if body.image else None, body.report)
 
 
 @app.get("/api/knowledge-graph")

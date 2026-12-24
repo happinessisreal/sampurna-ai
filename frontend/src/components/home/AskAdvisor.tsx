@@ -5,7 +5,9 @@ import { num, taka } from '../../fmt'
 import type { Lang, Section } from '../../types'
 import { Badge, Card, Chip, btn, cx, inputCls } from '../ui'
 import { PhotoReport } from './PhotoReport'
+import { trackedPeople } from '../track/NutritionTracker'
 import { pictureIn, shrinkPicture } from './picture'
+import { TYPICAL, advisorReport } from './report'
 
 const EXAMPLES: Array<{ en: string; bn: string }> = [
   { en: 'We are 5 people with 1200 taka a week. What should we eat?', bn: 'আমরা ৫ জন, সপ্তাহে ১২০০ টাকা। কী খাব?' },
@@ -55,15 +57,24 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
     setScanFailed(false)
     setRes(null)
     setScan(null)
-    // A picture alone gives the photo report; with a question, the answer comes as well.
-    const [report, answer] = await Promise.allSettled([
-      picture ? api.scan(picture) : null,
-      text.length >= 3 ? api.advisor(text, picture ?? undefined) : null,
-    ])
-    if (report.status === 'fulfilled') setScan(report.value)
-    else setScanFailed(true)
-    if (answer.status === 'fulfilled') setRes(answer.value)
-    else setError(true)
+    // A picture alone gives the photo report. With a question, the report comes first and the answer is based on it.
+    let found: ScanResult | null = null
+    if (picture) {
+      try {
+        found = await api.scan(picture)
+        setScan(found)
+      } catch {
+        setScanFailed(true)
+      }
+    }
+    if (text.length >= 3) {
+      try {
+        const report = found ? advisorReport(found, trackedPeople()[0] ?? TYPICAL) : undefined
+        setRes(await api.advisor(text, picture ?? undefined, report))
+      } catch {
+        setError(true)
+      }
+    }
     setBusy(false)
   }
   const submit = (e: FormEvent) => {
@@ -167,7 +178,9 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
 
       {busy && (
         <p className="text-center text-sm text-ink-3">
-          {tr('This can take up to a minute — the advisor is checking prices and plans.', 'এক মিনিট পর্যন্ত লাগতে পারে — পরামর্শক দাম ও পরিকল্পনা যাচাই করছে।')}
+          {scan
+            ? tr('Your photo report is ready below. Now writing the answer to your question.', 'নিচে ছবির রিপোর্ট তৈরি। এখন আপনার প্রশ্নের উত্তর লেখা হচ্ছে।')
+            : tr('This can take up to a minute — the advisor is checking prices and plans.', 'এক মিনিট পর্যন্ত লাগতে পারে — পরামর্শক দাম ও পরিকল্পনা যাচাই করছে।')}
         </p>
       )}
       {scanFailed && !busy && (
@@ -253,7 +266,7 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
           </div>
         </Card>
       )}
-      {scan && !busy && <PhotoReport key={JSON.stringify(scan)} lang={lang} scan={scan} onNavigate={onNavigate} />}
+      {scan && <PhotoReport key={JSON.stringify(scan)} lang={lang} scan={scan} onNavigate={onNavigate} />}
     </div>
   )
 }

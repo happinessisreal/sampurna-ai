@@ -20,7 +20,7 @@ import os
 import re
 import time
 import unicodedata
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,50 @@ class Advice(BaseModel):
     protein_g_per_day: int | None = Field(default=None, description="Household protein need per day, grams")
     weekly_cost_bdt: int | None = Field(default=None, description="Cost of the planned week, taka")
     within_budget: bool | None = None
+
+
+Nutrient = Literal["kcal", "protein", "carbs", "fat", "fibre", "iron", "zinc", "calcium", "vita", "folate", "vitc"]
+_NUTRIENTS = {
+    "kcal": ("energy", "শক্তি"), "protein": ("protein", "প্রোটিন"), "carbs": ("carbohydrate", "শর্করা"), "fat": ("fat", "চর্বি"),
+    "fibre": ("fibre", "আঁশ"), "iron": ("iron", "আয়রন"), "zinc": ("zinc", "জিঙ্ক"), "calcium": ("calcium", "ক্যালসিয়াম"),
+    "vita": ("vitamin A", "ভিটামিন এ"), "folate": ("folate", "ফোলেট"), "vitc": ("vitamin C", "ভিটামিন সি"),
+}
+
+
+class PhotoReport(BaseModel):
+    """What the app shows under the picture. Only ids and numbers, so no free text from outside reaches the model."""
+
+    foods: list[Annotated[str, Field(pattern=r"^[a-z_]{1,30}$")]] = Field(max_length=40)
+    need_pct: dict[Nutrient, Annotated[int, Field(ge=0, le=5000)]] = Field(default_factory=dict)
+    low: list[Nutrient] = Field(default_factory=list, max_length=11)
+
+    def text(self) -> str:
+        lines = ["PHOTO REPORT (worked out by the app from its food table, and shown to the user beside your answer)",
+                 "Foods found: " + ", ".join(f.removeprefix("m_").replace("_", " ") for f in self.foods)]
+        if self.need_pct:
+            lines.append("One serving of each gives this share of the daily need: "
+                         + ", ".join(f"{_NUTRIENTS[k][0]} {v}%" for k, v in self.need_pct.items()))
+            lines.append("Low: " + (", ".join(_NUTRIENTS[k][0] for k in self.low) or "nothing"))
+        return "\n".join(lines)
+
+
+REPORT_INSTRUCTIONS = (
+    "The message contains a PHOTO REPORT. The user sees it beside your answer, so your answer must agree with it. Talk about "
+    "the foods it lists, and use its percentages for these foods instead of working out your own. If it says something is low, "
+    "never say or suggest that the meal is balanced, complete in every way or missing nothing: when the user asks about the "
+    "meal, name the two or three lowest and everyday foods that add them. The report covers one meal set against a whole "
+    "day's need, so low means the other meals must bring it, not that the person is ill. If you clearly see another food in "
+    "the picture that the report lacks, say it can be added to the report's list. Call the tools only for prices, plans or protein needs."
+)
+
+# "nothing else is missing", "fully balanced", "কিছু বাদ নেই": wrong whenever the report shows something low.
+_ALL_GOOD = re.compile(
+    r"nothing\b[^.!?]{0,25}\b(?:missing|lacking)|(?<!not )(?<!not a )(?<!n't )(?<!n't a )(?:fully|perfectly|completely) balanced|(?:কিছু|কিছুরই)[^।!?]{0,20}(?:ঘাটতি|অভাব) নেই|সম্পূর্ণ সুষম(?! নয়| না)",
+    re.IGNORECASE)
+
+
+def _numbers(text: str) -> set[int]:
+    return {int(n) for n in re.findall(r"[0-9০-৯]+", text)}
 
 
 INSTRUCTIONS = (
@@ -110,7 +154,7 @@ def _tools() -> list[Any]:
     return [household_need, weekly_plan, dish_quality, cheapest_foods, food_partners]
 
 
-def _agent(vision: bool = False):
+def _agent(vision: bool = False, report: PhotoReport | None = None):
     from openai import AsyncOpenAI
     from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext
     from pydantic_ai.models.openai import OpenAIChatModel
@@ -127,7 +171,7 @@ def _agent(vision: bool = False):
                             # Forced JSON mode makes DeepSeek answer at once instead of calling the tools.
                             profile={"supports_json_object_output": False})
     agent = Agent(model, output_type=PromptedOutput(Advice),
-                  instructions=[INSTRUCTIONS, IMAGE_INSTRUCTIONS] if vision else INSTRUCTIONS, tools=_tools(), retries=3)
+                  instructions=[INSTRUCTIONS, *([IMAGE_INSTRUCTIONS] if vision else []), *([REPORT_INSTRUCTIONS] if report else [])], tools=_tools(), retries=3)
 
     @agent.output_validator
     def finished(ctx: RunContext[None], out: Advice) -> Advice:
@@ -135,6 +179,15 @@ def _agent(vision: bool = False):
         used_tool = any(p.part_kind == "tool-call" for m in ctx.messages for p in m.parts)
         if len(out.answer.strip()) < 20:
             raise ModelRetry("The answer is empty. Write the complete answer.")
+        if report and report.low and _ALL_GOOD.search(out.answer):
+            low = ", ".join(_NUTRIENTS[k][0] for k in report.low)
+            raise ModelRetry(f"That disagrees with the photo report, which shows these as low: {low}. Correct the answer.")
+        if report and not used_tool:
+            asked = ctx.prompt if isinstance(ctx.prompt, str) else " ".join(p for p in ctx.prompt or [] if isinstance(p, str))
+            # The report's own figures may be quoted without a tool; anything else still needs one.
+            if _numbers(out.answer) - _numbers(asked) or out.protein_g_per_day or out.weekly_cost_bdt:
+                raise ModelRetry("Some numbers are not in the photo report. Leave them out, or call the tools for them.")
+            return out
         if not used_tool and (ctx.retry == 0 or re.search(r"[0-9০-৯]", out.answer)):
             raise ModelRetry(
                 "No tool was called. If the question needs any number, call the tools now and answer from their results. "
@@ -450,21 +503,35 @@ _NO_PICTURE = (
 )
 
 
-def ask_advisor(question: str, image: tuple[bytes, str] | None = None) -> dict[str, Any]:
-    """Answer a question, with an optional picture given as (bytes, media type)."""
+def _report_answer(report: PhotoReport, bn: bool) -> str:
+    """The report in one sentence, for when the AI cannot answer."""
+    if not report.need_pct:
+        return ""
+    if not report.low:
+        return "ছবির রিপোর্ট অনুযায়ী এই খাবারে বড় কোনো ঘাটতি নেই।" if bn else "By the photo report, nothing in this food is very low."
+    low = ", ".join(
+        f"{_NUTRIENTS[k][bn]} {str(report.need_pct.get(k, 0)).translate(_BN_DIGITS) if bn else report.need_pct.get(k, 0)}%"
+        for k in report.low[:3])
+    return (f"ছবির রিপোর্ট অনুযায়ী দৈনিক চাহিদার তুলনায় কম আছে: {low}। কী যোগ করবেন, তা রিপোর্টে দেখুন।" if bn
+            else f"By the photo report, these are low against the daily need: {low}. The report shows what to add.")
+
+
+def ask_advisor(question: str, image: tuple[bytes, str] | None = None, report: PhotoReport | None = None) -> dict[str, Any]:
+    """Answer a question, with an optional picture given as (bytes, media type) and the app's report on it."""
     t0 = time.perf_counter()
     if re.search(_KIDNEY, unicodedata.normalize("NFC", question), re.IGNORECASE):
         return {"advice": _kidney_answer(_is_bangla(question)).model_dump(), "framework": "fixed safety answer",
                 "model": None, "tools_called": [], "latency_ms": int((time.perf_counter() - t0) * 1000)}
-    agent, model_name = _agent(vision=True) if image else _agent()
+    agent, model_name = _agent(bool(image), report) if image or report else _agent()
     if agent is not None:
         try:
+            prompt = f"{question}\n\n{report.text()}" if report else question
             if image:
                 from pydantic_ai import BinaryContent
 
-                res = agent.run_sync([question, BinaryContent(data=image[0], media_type=image[1])])
+                res = agent.run_sync([prompt, BinaryContent(data=image[0], media_type=image[1])])
             else:
-                res = agent.run_sync(question)
+                res = agent.run_sync(prompt)
             calls = [p.tool_name for m in res.all_messages() for p in m.parts if p.part_kind == "tool-call"]
             return {"advice": res.output.model_dump(), "framework": "pydantic-ai", "model": model_name,
                     "tools_called": calls, "latency_ms": int((time.perf_counter() - t0) * 1000)}
@@ -476,7 +543,8 @@ def ask_advisor(question: str, image: tuple[bytes, str] | None = None) -> dict[s
     advice, used = _fallback(question)
     if image:
         # The calculator cannot see the picture: say so, and answer only what was written.
-        sorry = _NO_PICTURE[_is_bangla(question)]
+        bn = _is_bangla(question)
+        sorry = (report and _report_answer(report, bn)) or _NO_PICTURE[bn]
         advice = advice.model_copy(update={"answer": f"{sorry} {advice.answer}" if used else sorry})
     return {"advice": advice.model_dump(), "framework": "pydantic-ai (deterministic fallback)",
             "model": None, "tools_called": used, "fallback_reason": err,

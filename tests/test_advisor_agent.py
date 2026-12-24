@@ -9,7 +9,7 @@ import pytest
 from backend.agent import advisor_agent
 
 
-def run(monkeypatch, replies: list[dict]) -> tuple[dict, list[dict]]:
+def run(monkeypatch, replies: list[dict], **ask) -> tuple[dict, list[dict]]:
     sent: list[dict] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -22,7 +22,7 @@ def run(monkeypatch, replies: list[dict]) -> tuple[dict, list[dict]]:
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **k: real(**k, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))))
     monkeypatch.setenv("OPENCODE_API_KEY", "test")
     monkeypatch.setenv("AI_PROVIDER", "opencode")
-    return advisor_agent.ask_advisor("Is khichuri a complete protein?"), sent
+    return advisor_agent.ask_advisor("Is khichuri a complete protein?", **ask), sent
 
 
 CALL = {"content": None, "tool_calls": [{"id": "a", "type": "function", "function": {"name": "dish_quality", "arguments": "{}"}}]}
@@ -51,3 +51,16 @@ def test_kidney_questions_never_reach_the_ai_and_get_no_amounts(monkeypatch, q):
     a = advisor_agent.ask_advisor(q)["advice"]
     assert not any(ch.isdigit() for ch in a["answer"])
     assert a["protein_g_per_day"] is None and not a["foods"]
+
+
+REPORT = advisor_agent.PhotoReport(foods=["m_khichuri"], need_pct={"iron": 20, "calcium": 28}, low=["iron", "calcium"])
+
+
+@pytest.mark.parametrize("wrong", [
+    "Good plate. Nothing else is really missing from this meal.", "This is a fully balanced meal for you.", "এই খাবারে কোনো কিছুর ঘাটতি নেই, চিন্তা করবেন না।",
+    "Iron is low: it gives only 45% of the day's need."])
+def test_an_answer_that_disagrees_with_the_photo_report_is_sent_back(monkeypatch, wrong):
+    good = "Iron is low at 20% and calcium at 28%, so it is not fully balanced. Add shak and milk."
+    r, sent = run(monkeypatch, [say(wrong), say(good)], image=(b"\x89PNG", "image/png"), report=REPORT)
+    assert r["advice"]["answer"] == good and r["model"] and len(sent) == 2
+    assert "iron 20%, calcium 28%" in json.dumps(sent[0])

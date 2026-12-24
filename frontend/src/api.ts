@@ -80,11 +80,11 @@ export const api = {
   /** Names the foods in a picture (a data URL). */
   scan: (image: string) =>
     jsonReq<ScanResult>('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) }),
-  advisor: (question: string, image?: string) =>
+  advisor: (question: string, image?: string, report?: AdvisorReport) =>
     jsonReq<AdvisorResponse>('/api/advisor', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, image }),
+      body: JSON.stringify({ question, image, report }),
     }),
   pareto: (req: OptimizeRequest) =>
     jsonReq<ParetoResponse>('/api/pareto', {
@@ -125,6 +125,14 @@ export const api = {
 export interface ScanResult {
   kind: 'ingredients' | 'meal' | 'menu' | 'receipt' | 'medical' | 'other'
   items: Array<{ id: string | null; name_en: string; name_bn: string }>
+}
+
+/** The photo report's own figures, sent with the question so that the written answer agrees with them. */
+export interface AdvisorReport {
+  foods: string[]
+  /** Share of the daily need, in %. */
+  need_pct: Record<string, number>
+  low: string[]
 }
 
 export interface AdvisorResponse {
