@@ -46,6 +46,19 @@ test('checks point at a kidney limit, a missing weight and the budget', () => {
   assert.match(texts, /over the budget/)
 })
 
+test('low iron with anaemia comes first and cannot be missed', () => {
+  const people = [{ kind: 'adult' }, { kind: 'adult' }, { kind: 'child' }, { kind: 'child' }]
+  const p = plan({ members: people, condition: 'anaemia', budget: 1000 })
+  const checks = checksFor(p, buildMenu(p, dishes, foods), foods)
+  assert.match(checks[0].en, /has anaemia: iron is only \d+% of the raised need/)
+  const share = Number(checks[0].en.match(/(\d+)%/)[1])
+  assert.equal(checks[0].level, share < 60 ? 'danger' : 'warn')
+  assert.equal(checks.filter((c) => /no weight given/.test(c.en)).length, 1)
+  const rich = plan({ members: people, condition: 'anaemia', budget: 5000, daily: { soy_tvp: 150 } })
+  assert.ok(checksFor(rich, buildMenu(rich, dishes, foods), foods).some((c) => c.level === 'ok' && /iron meets the raised need/.test(c.en)))
+  assert.ok(checksFor(plan(), menu(), foods).every((c) => !/anaemia/.test(c.en)))
+})
+
 test('an approved chart holds everything the client needs, without the prices or notes of the live plan', () => {
   const p = plan({ members: [{ kind: 'adult', name: 'Rina' }], daily: { milk: 200 } })
   const m = buildMenu(p, dishes, foods)

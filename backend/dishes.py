@@ -25,6 +25,10 @@ router = APIRouter(prefix="/api")
 
 MIN_FOOD_SHARE = 0.05  # nobody shops for or cooks 1 g of a food: smaller shares are left out
 MAX_DISHES = 3
+# Without soya only two dishes reach a full DIAAS of 1.00, which made the same two meals all week. Then the menu may
+# also use everyday dishes this close to it. They are never shown as complete.
+NEARLY = 0.9
+ENOUGH_DISHES = 5
 
 # main = the food that names the dish; min = smallest share of dry weight; extra = what may complete it.
 DISHES: tuple[dict[str, Any], ...] = (
@@ -77,14 +81,17 @@ class Dish(BaseModel):
     staple: Literal["white_rice", "wheat_atta"] = "white_rice"  # more of what the dish is eaten with
 
 
-def _solve(req: DishesRequest, min_share: dict[str, float], allowed: set[str]) -> BlendScore | None:
-    """Cheapest complete mix of the allowed foods, without foods too small to buy or cook."""
+def _solve(
+    req: DishesRequest, min_share: dict[str, float], allowed: set[str], min_score: float = 1.0
+) -> BlendScore | None:
+    """Cheapest mix of at least this protein quality (1.0 = complete) of the allowed foods, without foods too small to buy or cook."""
     keep = set(allowed)
     best: BlendScore | None = None
     while True:
         res = optimize_blend(
             OptimizeRequest(
                 mode="cheapest",
+                min_score=min_score,
                 protein_target_g=req.protein_g,
                 max_mass_g=500,
                 price_tier=req.price_tier,
@@ -104,11 +111,11 @@ def _solve(req: DishesRequest, min_share: dict[str, float], allowed: set[str]) -
         keep -= small
 
 
-def _plant_dishes(req: DishesRequest) -> list[tuple[str, Dish]]:
+def _plant_dishes(req: DishesRequest, min_score: float = 1.0) -> list[tuple[str, Dish]]:
     """Every everyday plant dish that is possible, with its main food, cheapest first."""
     found: list[tuple[str, Dish]] = []
     for d in DISHES:
-        sc = _solve(req, d["min"], {*d["min"], *d["extra"]})
+        sc = _solve(req, d["min"], {*d["min"], *d["extra"]}, min_score)
         if sc is not None:
             staple = "wheat_atta" if "wheat_atta" in d["min"] else "white_rice"
             found.append((d["main"], Dish(id=d["id"], name_en=d["en"], name_bn=d["bn"], score=sc, staple=staple)))
@@ -137,8 +144,13 @@ def _animal_dishes(req: DishesRequest) -> list[Dish]:
 
 
 def menu_dishes(req: DishesRequest) -> list[Dish]:
-    """Everything the weekly menu can choose from: plant dishes cheapest first, then egg, fish and chicken plates."""
-    return ([d for _, d in _plant_dishes(req)] or plan_dishes(req)) + _animal_dishes(req)
+    """Everything the weekly menu can choose from: complete plant dishes cheapest first, nearly complete ones if
+    there are few of those, then egg, fish and chicken plates."""
+    plants = [d for _, d in _plant_dishes(req)] or plan_dishes(req)
+    if len(plants) < ENOUGH_DISHES:
+        have = {d.id for d in plants}
+        plants += [d for _, d in _plant_dishes(req, NEARLY) if d.id not in have]
+    return plants + _animal_dishes(req)
 
 
 def plan_dishes(req: DishesRequest) -> list[Dish]:

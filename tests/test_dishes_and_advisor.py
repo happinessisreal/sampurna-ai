@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.agent import advisor_agent
-from backend.dishes import DISHES, DishesRequest, plan_dishes
+from backend.dishes import DISHES, DishesRequest, menu_dishes, plan_dishes
 from backend.main import app
 
 client = TestClient(app)
@@ -35,6 +35,14 @@ def test_dishes_are_real_dishes(avoid, protein):
         assert min(grams.values()) >= 0.045 * total  # no 1 g ingredients
         for food, share in SHARES[d.id].items():
             assert grams[food] / total >= share - 0.01
+
+
+@pytest.mark.parametrize("no_soya", [{"exclude_ids": ["soy_tvp"]}, {"excluded_allergens": ["soy"]}, {"excluded_allergens": ["soy", "gluten"]}])
+@pytest.mark.parametrize("protein", [10, 15])
+def test_a_menu_without_soya_still_has_enough_dishes(no_soya, protein):
+    plants = [d for d in menu_dishes(DishesRequest(protein_g=protein, **no_soya)) if d.kind == "plant"]
+    assert len(plants) >= 5 and plants[0].score.is_complete_protein
+    assert all(d.score.diaas_score >= 0.895 and "soy_tvp" not in {i.id for i in d.score.items} for d in plants)
 
 
 def test_excluded_foods_stay_out():

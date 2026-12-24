@@ -40,7 +40,7 @@ export interface WeekMenu {
   /** Everything to buy for the whole plan, heaviest first. */
   rows: Row[]
   cost: number
-  /** The cheapest dish at every meal: the least a complete-protein plan can cost. */
+  /** The cheapest complete dish at every meal: the least a complete-protein plan can cost. */
   minCost: number
 }
 
@@ -194,20 +194,24 @@ export function buildMenu(plan: Plan, dishes: Dish[], foods: Foods): WeekMenu | 
 
   let week = fill(place(start, dishes, count), plants)
   if (total(week, extras) > plan.budget) {
-    // Little money: the cheapest dish everywhere, then as much variety as still fits.
+    // Little money: take turns between as many of the cheaper dishes as fit. Fewer than three gets dull, so then
+    // it is the cheapest dish everywhere, with as much variety as still fits.
     const varied = week
-    week = place(start, dishes, count).map((day) => day.map((d) => d ?? plants[0]))
-    let sum = total(week, extras)
-    // Not even that fits: show the cheapest few dishes in turn. Nobody eats one dish at all 14 meals.
-    if (sum > plan.budget) week = fill(place(start, dishes, count), plants.slice(0, 4))
-    else week = week.map((day, d) =>
-      day.map((dish, m) => {
-        const extra = repeats[d] * people * (costOf[varied[d][m].id] - costOf[dish.id])
-        if (extra <= 0 || sum + extra > plan.budget) return dish
-        sum += extra
-        return varied[d][m]
-      })
-    )
+    for (let k = plants.length - 1; k >= 3 && total(week, extras) > plan.budget; k--) week = fill(place(start, dishes, count), plants.slice(0, k))
+    if (total(week, extras) > plan.budget) {
+      week = place(start, dishes, count).map((day) => day.map((d) => d ?? plants[0]))
+      let sum = total(week, extras)
+      // Not even that fits: show the cheapest few dishes in turn. Nobody eats one dish at all 14 meals.
+      if (sum > plan.budget) week = fill(place(start, dishes, count), plants.slice(0, 4))
+      else week = week.map((day, d) =>
+        day.map((dish, m) => {
+          const extra = repeats[d] * people * (costOf[varied[d][m].id] - costOf[dish.id])
+          if (extra <= 0 || sum + extra > plan.budget) return dish
+          sum += extra
+          return varied[d][m]
+        })
+      )
+    }
   } else if (!limited) {
     // Money left: add egg, fish and chicken in turn, with something from EXTRAS between the rounds,
     // as long as the whole week still fits.
@@ -263,7 +267,7 @@ export function buildMenu(plan: Plan, dishes: Dish[], foods: Foods): WeekMenu | 
     extras,
     rows,
     cost: rows.reduce((s, r) => s + r.cost, 0),
-    minCost: plan.days * plan.mealsPerDay * people * costOf[plants[0].id] + extraCost(daily),
+    minCost: plan.days * plan.mealsPerDay * people * costOf[(plants.find((d) => d.score.is_complete_protein) ?? plants[0]).id] + extraCost(daily),
   }
 }
 

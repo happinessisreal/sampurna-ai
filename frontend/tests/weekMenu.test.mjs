@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { DEFAULT_PLAN, readPlan } from '../src/components/consumer/household.ts'
 import { animalCounts, averageDay, buildMenu, sidesOf } from '../src/components/consumer/weekMenu.ts'
 
-const { foods, dishes15: dishes } = JSON.parse(readFileSync(new URL('./fixtures/dishes.json', import.meta.url), 'utf8'))
+const { foods, dishes15: dishes, noSoya15 } = JSON.parse(readFileSync(new URL('./fixtures/dishes.json', import.meta.url), 'utf8'))
 const plan = (p) => ({ ...DEFAULT_PLAN, members: [{ kind: 'adult' }], budget: 700, ...p })
 const menu = (p) => buildMenu(plan(p), dishes, foods)
 
@@ -77,6 +77,20 @@ test('too little money gives the few cheapest dishes in turn and says what they 
   assert.ok(m.cost > 100 && m.cost < m.minCost * 1.25, `${m.cost} ${m.minCost}`)
   assert.ok(new Set(m.week.flat().map((d) => d.id)).size >= 3)
   assert.equal(buildMenu(plan({}), [], foods), null)
+})
+
+test('a tight week or no soya still has variety, and says nothing false about complete protein', () => {
+  const ids = (m) => m.week.flat().map((d) => d.id)
+  for (const budget of [100, 250, 300, 330, 360, 500])
+    for (const list of [dishes, noSoya15]) {
+      const m = buildMenu(plan({ budget }), list, foods)
+      const most = Math.max(...ids(m).map((id) => ids(m).filter((x) => x === id).length))
+      assert.ok(new Set(ids(m)).size >= 3 && most <= 5, `${budget}: ${ids(m)}`)
+      for (const day of m.week) assert.notEqual(day[0].id, day[1].id)
+    }
+  // The nearly complete dishes are cheaper, but "the least a complete-protein plan costs" ignores them.
+  const m = buildMenu(plan({ budget: 100 }), noSoya15, foods)
+  assert.ok(noSoya15.some((d) => d.kind === 'plant' && !d.score.is_complete_protein) && m.cost < m.minCost)
 })
 
 test('old saved plans still open', () => {

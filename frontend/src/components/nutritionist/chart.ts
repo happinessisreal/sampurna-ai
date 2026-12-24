@@ -78,9 +78,20 @@ export function checksFor(plan: Plan, menu: WeekMenu, foods: Foods): Check[] {
       else add('ok', `${en}: inside the kidney protein limit (${grams})`, `${bn}: কিডনি রোগের প্রোটিন-সীমার মধ্যে (${gramsBn})`)
     } else if (p < PLAN_SHARE * 100 - 5) add('warn', `${en}: low protein from these meals, ${Math.round(p)}% of the need (${grams})`, `${bn}: এই বেলাগুলোতে প্রোটিন কম, চাহিদার ${dg(p)}% (${gramsBn})`)
     else add('ok', `${en}: protein ${Math.round(p)}% of the need (${grams})`, `${bn}: প্রোটিন চাহিদার ${dg(p)}% (${gramsBn})`)
-    if (pct('iron') < 50) add('warn', `${en}: iron only ${Math.round(pct('iron'))}% of the need`, `${bn}: আয়রন চাহিদার মাত্র ${dg(pct('iron'))}%`)
-    if (!m.kg || m.kg < MIN_KG || m.kg > MAX_KG) add('warn', `${en}: no weight given, so a typical need is used`, `${bn}: ওজন দেওয়া নেই, তাই গড় চাহিদা ধরা হয়েছে`)
+    const iron = Math.round(pct('iron'))
+    if (conditionFor(members, m, plan.condition) === 'anaemia') {
+      const mg = `${Math.round(t.total.iron)} / ${Math.round(t.needs.iron)} mg`
+      const mgBn = `${dg(t.total.iron)} / ${dg(t.needs.iron)} মিগ্রা`
+      // These meals are meant to give about 60% of the day. Less iron than that is too little to pass by unnoticed.
+      if (iron < 100)
+        add(iron < PLAN_SHARE * 100 ? 'danger' : 'warn', `${en} has anaemia: iron is only ${iron}% of the raised need (${mg}). Add an iron-rich food or cover it another way`, `${bn}: রক্তস্বল্পতা আছে, অথচ আয়রন বাড়তি চাহিদার মাত্র ${dg(iron)}% (${mgBn})। আয়রনসমৃদ্ধ খাবার যোগ করুন বা অন্যভাবে পূরণ করুন`)
+      else add('ok', `${en} has anaemia: iron meets the raised need (${mg})`, `${bn}: রক্তস্বল্পতা আছে, আয়রন বাড়তি চাহিদা পূরণ করে (${mgBn})`)
+    } else if (iron < 50) add('warn', `${en}: iron only ${iron}% of the need`, `${bn}: আয়রন চাহিদার মাত্র ${dg(iron)}%`)
   })
+  // One line for everybody, so that it does not bury the other warnings.
+  const noKg = members.map((m, i) => (!m.kg || m.kg < MIN_KG || m.kg > MAX_KG ? i : -1)).filter((i) => i >= 0)
+  const names = (lang: 'en' | 'bn') => noKg.map((i) => memberLabel(members, i, lang)).join(', ')
+  if (noKg.length) add('warn', `${names('en')}: no weight given, so a typical need is used`, `${names('bn')}: ওজন দেওয়া নেই, তাই গড় চাহিদা ধরা হয়েছে`)
   if (menu.rows.some((r) => r.id === 'peanut') && members.some((m) => m.kind === 'child'))
     add('warn', 'Peanuts in the chart and a child eats from it: whole peanuts can choke small children', 'তালিকায় চিনাবাদাম আছে, শিশুও খাবে: আস্ত বাদাম ছোট শিশুর গলায় আটকাতে পারে')
   if (menu.cost > plan.budget + 0.5)
