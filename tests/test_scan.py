@@ -32,6 +32,14 @@ def test_scan_keeps_known_ids_and_drops_repeats(monkeypatch):
     assert [(i["id"], i["name_en"]) for i in r["items"]] == [("egg", "Eggs"), (None, "Dragon fruit")]
 
 
+@pytest.mark.parametrize("kind, en, bn, want", [
+    ("meal", "yellow dal", "হলুদ ডাল", "m_thin_dal"), ("meal", "Daal", "", "m_thin_dal"), ("meal", "dal puri", "ডাল পুরি", None),
+    ("ingredients", "arhar dal", "অড়হর ডাল", None)])
+def test_a_bowl_of_unplaced_dal_still_counts(monkeypatch, kind, en, bn, want):
+    reply(monkeypatch, {"kind": kind, "items": [{"id": None, "name_en": en, "name_bn": bn}]})
+    assert client.post("/api/scan", json={"image": PNG}).json()["items"][0]["id"] == want
+
+
 @pytest.mark.parametrize("kind", ["medical", "other", "nonsense"])
 def test_no_foods_from_reports_or_other_pictures(monkeypatch, kind):
     reply(monkeypatch, {"kind": kind, "items": [{"id": "egg", "name_en": "Egg", "name_bn": "ডিম"}]})
