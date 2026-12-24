@@ -1,11 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { AlertTriangle, ChevronDown, Lock, SlidersHorizontal, X } from 'lucide-react'
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
-  ReferenceLine,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -32,7 +28,6 @@ import type {
 
 interface Props {
   lang: Lang
-  variant: 'nutrition' | 'business'
   req: OptimizeRequest
   setReq: Dispatch<SetStateAction<OptimizeRequest>>
   result: OptimizeResponse | null
@@ -43,7 +38,6 @@ interface Props {
 
 export function FormulationLab({
   lang,
-  variant,
   req,
   setReq,
   result,
@@ -56,7 +50,6 @@ export function FormulationLab({
   const n = (v: number, d = 0) => num(v, lang, d)
   const tk = (v: number, d = 0) => taka(v, lang, d)
   const [selectedParetoId, setSelectedParetoId] = useState<string | null>(null)
-  const nutrition = variant === 'nutrition'
 
   const score = result?.score ?? null
   const baselines = result?.baselines ?? []
@@ -64,8 +57,6 @@ export function FormulationLab({
   const set = (patch: Partial<OptimizeRequest>) => setReq((prev) => ({ ...prev, ...patch }))
   const toggleIn = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
   const ingName = (id: string, fallback: string) => foodName(id, lang, fallback)
-
-  const modes = MODE_OPTIONS.filter((m) => !(nutrition && m.id === 'meat_analogue'))
 
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -77,7 +68,7 @@ export function FormulationLab({
             <div>
               <FieldLabel>{t.goal_label}</FieldLabel>
               <div className="space-y-1" role="radiogroup" aria-label={t.goal_label}>
-                {modes.map((m) => {
+                {MODE_OPTIONS.map((m) => {
                   const active = req.mode === m.id
                   return (
                     <button
@@ -111,45 +102,7 @@ export function FormulationLab({
               </div>
             </div>
 
-            {nutrition && (
-              <div>
-                <FieldLabel>
-                  {t.standard_label}
-                  <Hint lang={lang} term="quality" />
-                </FieldLabel>
-                <Segmented
-                  value={req.standard}
-                  options={[
-                    ['fao_2013_diaas', 'DIAAS'],
-                    ['who_2007_pdcaas', 'PDCAAS'],
-                  ]}
-                  onChange={(v) => set({ standard: v })}
-                />
-              </div>
-            )}
 
-            {nutrition && (
-              <div>
-                <FieldLabel right={<span className="text-xs font-semibold text-ink tabular-nums">{n(req.min_score, 2)}</span>}>
-                  {t.min_score_label}
-                </FieldLabel>
-                <input
-                  type="range"
-                  aria-label={t.min_score_label}
-                  min={0.75}
-                  max={1.15}
-                  step={0.05}
-                  value={req.min_score}
-                  onChange={(e) => set({ min_score: parseFloat(e.target.value) })}
-                  className="w-full accent-brand"
-                />
-                <div className="mt-1 flex justify-between text-xs text-ink-3">
-                  <span>{n(0.75, 2)}</span>
-                  <span>{tr('1.00 = complete', '১.০০ = সম্পূর্ণ')}</span>
-                  <span>{n(1.15, 2)}</span>
-                </div>
-              </div>
-            )}
 
             <div>
               <FieldLabel
@@ -293,9 +246,9 @@ export function FormulationLab({
         {!result && (
           <>
             <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-28" />
-              ))}
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-28" />
+            ))}
             </div>
             <Skeleton className="h-80" />
           </>
@@ -315,90 +268,54 @@ export function FormulationLab({
         {score && (
           <>
             <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-              {nutrition ? (
-                <>
-                  <QualityKpi lang={lang} score={score} />
-                  <Kpi
-                    label={t.kpi_limiting}
-                    hint={<Hint lang={lang} term="amino" />}
-                    value={<span className="text-lg">{lang === 'bn' ? score.limiting_aa_label_bn : score.limiting_aa_label_en}</span>}
-                    footer={
-                      <Badge tone="neutral">
-                        {n(score.amino_acids.find((a) => a.is_limiting)?.sufficiency_pct ?? 0)}% {tr('of need', 'চাহিদার')}
+                <CostKpi lang={lang} score={score} chicken={chicken} />
+                <Kpi
+                  label={t.kpi_co2}
+                  hint={<Hint lang={lang} term="co2" />}
+                  value={
+                    <>
+                      {n(score.co2e_per_20g_protein_g)} <span className="text-base font-normal text-ink-3">g CO₂e</span>
+                    </>
+                  }
+                  footer={
+                    chicken && (
+                      <Badge>
+                        −{n(Math.abs(chicken.co2e_change_pct))}% {tr('vs chicken', 'মুরগির চেয়ে')}
                       </Badge>
-                    }
-                  />
-                  <Kpi
-                    label={t.kpi_energy}
-                    value={`${n(4 * (score.total_protein_g + score.carbs_g) + 9 * score.fat_g)} kcal`}
-                    footer={
-                      <span className="text-xs text-ink-3">
-                        {tr('Protein', 'প্রোটিন')} {n(score.total_protein_g)} · {tr('Carbs', 'শর্করা')} {n(score.carbs_g)} ·{' '}
-                        {tr('Fat', 'চর্বি')} {n(score.fat_g)} {tr('g', 'গ্রা')}
-                      </span>
-                    }
-                  />
-                  <CostKpi lang={lang} score={score} chicken={chicken} />
-                </>
-              ) : (
-                <>
-                  <CostKpi lang={lang} score={score} chicken={chicken} />
-                  <Kpi
-                    label={t.kpi_co2}
-                    hint={<Hint lang={lang} term="co2" />}
-                    value={
+                    )
+                  }
+                />
+                <QualityKpi lang={lang} score={score} />
+                <Kpi
+                  label={t.kpi_palatability}
+                  hint={<Hint lang={lang} term="palatability" />}
+                  value={
+                    result?.sensory ? (
                       <>
-                        {n(score.co2e_per_20g_protein_g)} <span className="text-base font-normal text-ink-3">g CO₂e</span>
+                        {n(result.sensory.overall_palatability_index)}
+                        <span className="text-base font-normal text-ink-3"> / {n(100)}</span>
                       </>
-                    }
-                    footer={
-                      chicken && (
-                        <Badge>
-                          −{n(Math.abs(chicken.co2e_change_pct))}% {tr('vs chicken', 'মুরগির চেয়ে')}
-                        </Badge>
-                      )
-                    }
-                  />
-                  <QualityKpi lang={lang} score={score} />
-                  <Kpi
-                    label={t.kpi_palatability}
-                    hint={<Hint lang={lang} term="palatability" />}
-                    value={
-                      result?.sensory ? (
-                        <>
-                          {n(result.sensory.overall_palatability_index)}
-                          <span className="text-base font-normal text-ink-3"> / {n(100)}</span>
-                        </>
-                      ) : (
-                        '—'
-                      )
-                    }
-                    footer={<Badge tone="neutral">{t.model_badge}</Badge>}
-                  />
-                </>
-              )}
+                    ) : (
+                      '—'
+                    )
+                  }
+                  footer={<Badge tone="neutral">{t.model_badge}</Badge>}
+                />
             </div>
 
-            {nutrition ? (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                <AminoChart lang={lang} score={score} className="xl:col-span-7" />
-                <NutrientPanel lang={lang} score={score} className="xl:col-span-5" />
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                <ParetoChart
-                  lang={lang}
-                  pareto={pareto}
-                  selectedId={selectedParetoId}
-                  onSelect={(pt) => {
-                    setSelectedParetoId(pt.id)
-                    onSelectParetoPoint(pt)
-                  }}
-                  className="xl:col-span-7"
-                />
-                <Comparison lang={lang} score={score} baselines={baselines} focus="cost" className="xl:col-span-5" />
-              </div>
-            )}
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+              <ParetoChart
+                lang={lang}
+                pareto={pareto}
+                selectedId={selectedParetoId}
+                onSelect={(pt) => {
+                  setSelectedParetoId(pt.id)
+                  onSelectParetoPoint(pt)
+                }}
+                className="xl:col-span-7"
+              />
+              <Comparison lang={lang} score={score} baselines={baselines} className="xl:col-span-5" />
+            </div>
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
               <Card className="xl:col-span-12">
@@ -467,9 +384,6 @@ export function FormulationLab({
                   </p>
                 )}
               </Card>
-              {nutrition && (
-                <Comparison lang={lang} score={score} baselines={baselines} focus="quality" wide className="xl:col-span-12" />
-              )}
             </div>
           </>
         )}
@@ -517,103 +431,6 @@ function CostKpi({ lang, score, chicken }: { lang: Lang; score: BlendScore; chic
         )
       }
     />
-  )
-}
-
-function AminoChart({ lang, score, className }: { lang: Lang; score: BlendScore; className?: string }) {
-  const t = COPY[lang]
-  const c = chartColors(cssVar)
-  // Round axis that always shows the 100% "enough" line: 0, 25, 50 … or 0, 50, 100 …
-  const top = Math.max(...score.amino_acids.map((a) => a.sufficiency_pct), 100)
-  const step = top > 400 ? 100 : top > 145 ? 50 : 25
-  const yMax = Math.max(125, Math.ceil((top + 5) / step) * step)
-  const ticks = Array.from({ length: yMax / step + 1 }, (_, i) => i * step)
-  return (
-    <Card className={cx('flex flex-col', className)}>
-      <CardHeader title={t.eaa_title} hint={<Hint lang={lang} term="amino" />} subtitle={t.eaa_sub} />
-      <div className="min-h-60 w-full flex-1">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={score.amino_acids} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke={c.grid} strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="short_label" fontSize={11} stroke={c.axis} tickLine={false} axisLine={{ stroke: c.grid }} />
-            <YAxis
-              fontSize={11}
-              stroke={c.axis}
-              tickLine={false}
-              axisLine={false}
-              width={44}
-              domain={[0, yMax]}
-              ticks={ticks}
-              interval={0}
-              tickFormatter={(v: number) => `${num(v, lang)}%`}
-            />
-            <Tooltip
-              cursor={{ fill: c.muted }}
-              content={({ active, payload }) => {
-                if (!active || !payload?.length) return null
-                const aa = payload[0].payload as BlendScore['amino_acids'][number]
-                return (
-                  <div className="rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink shadow-lg">
-                    <div className="font-medium">{lang === 'bn' ? aa.name_bn : aa.name_en}</div>
-                    <div className="text-ink-3 tabular-nums">
-                      {num(aa.sufficiency_pct, lang)}% {lang === 'bn' ? 'চাহিদা পূরণ' : 'of need met'}
-                    </div>
-                  </div>
-                )
-              }}
-            />
-            <Bar dataKey="sufficiency_pct" radius={[6, 6, 0, 0]} isAnimationActive={false}>
-              {score.amino_acids.map((aa) => (
-                <Cell key={aa.code} fill={aa.is_limiting ? c.warn : c.brand} />
-              ))}
-            </Bar>
-            {/* Drawn after the bars so the 100% "enough" line crosses them. */}
-            <ReferenceLine y={100} stroke={c.ink} strokeOpacity={0.55} strokeDasharray="4 3" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-      <p className="mt-3 text-xs text-ink-3">
-        {lang === 'bn'
-          ? 'হলুদ বার = দুর্বলতম অ্যামিনো অ্যাসিড। সবগুলো ১০০%-এ পৌঁছালে প্রোটিন সম্পূর্ণ।'
-          : 'Amber bar = the weakest amino acid. When every bar reaches 100%, the protein is complete.'}
-      </p>
-    </Card>
-  )
-}
-
-function NutrientPanel({ lang, score, className }: { lang: Lang; score: BlendScore; className?: string }) {
-  const t = COPY[lang]
-  const tr = (en: string, bn: string) => (lang === 'bn' ? bn : en)
-  const kcal = 4 * (score.total_protein_g + score.carbs_g) + 9 * score.fat_g
-  const g = tr('g', 'গ্রা')
-  const rows: Array<[string, string]> = [
-    [tr('Protein', 'প্রোটিন'), `${num(score.total_protein_g, lang, 1)} ${g}`],
-    [tr('Carbohydrate', 'শর্করা'), `${num(score.carbs_g, lang, 1)} ${g}`],
-    [tr('Fat', 'চর্বি'), `${num(score.fat_g, lang, 1)} ${g}`],
-    [tr('Fibre', 'আঁশ'), `${num(score.fiber_g, lang, 1)} ${g}`],
-    [tr('Energy', 'শক্তি'), `${num(kcal, lang)} kcal`],
-    [tr('Iron', 'আয়রন'), `${num(score.iron_mg, lang, 1)} mg`],
-    [tr('Zinc', 'জিংক'), `${num(score.zinc_mg, lang, 1)} mg`],
-    [tr('Protein digestibility', 'প্রোটিন হজমযোগ্যতা'), `${num(score.weighted_digestibility * 100, lang)}%`],
-    ['DIAAS', num(score.diaas_score, lang, 2)],
-    ['PDCAAS', num(score.pdcaas_score, lang, 2)],
-    [tr('Dry weight', 'শুকনো ওজন'), `${num(score.total_mass_g, lang, 1)} ${g}`],
-  ]
-  return (
-    <Card className={className}>
-      <CardHeader
-        title={t.nutrients_title}
-        subtitle={tr('Energy is estimated from protein, carbohydrate and fat.', 'শক্তি প্রোটিন, শর্করা ও চর্বি থেকে হিসাব করা।')}
-      />
-      <dl className="divide-y divide-line text-sm">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex items-center justify-between gap-4 py-2">
-            <dt className="text-ink-2">{k}</dt>
-            <dd className="font-medium text-ink tabular-nums">{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
   )
 }
 
@@ -729,16 +546,11 @@ function Comparison({
   lang,
   score,
   baselines,
-  focus,
-  wide = false,
   className,
 }: {
   lang: Lang
   score: BlendScore
   baselines: BaselineComparisonItem[]
-  focus: 'cost' | 'quality'
-  /** Full-width card: list the rows in two columns. */
-  wide?: boolean
   className?: string
 }) {
   const t = COPY[lang]
@@ -766,17 +578,16 @@ function Comparison({
       quality: b.quality_score,
       mine: false,
     })),
-  ].sort((a, b) => (focus === 'cost' ? a.cost - b.cost : b.quality - a.quality))
-  const max = Math.max(...rows.map((r) => (focus === 'cost' ? r.cost : r.quality)), 0.0001)
+  ].sort((a, b) => a.cost - b.cost)
+  const max = Math.max(...rows.map((r) => r.cost), 0.0001)
 
   return (
     <Card className={className}>
       <CardHeader title={t.baseline_title} subtitle={t.baseline_sub} />
-      <ul className={wide ? 'gap-x-10 sm:columns-2' : 'space-y-3.5'}>
+      <ul className="space-y-3.5">
         {rows.map((r) => {
-          const v = focus === 'cost' ? r.cost : r.quality
           return (
-            <li key={r.id} className={wide ? 'mb-3.5 break-inside-avoid' : undefined}>
+            <li key={r.id}>
               <div className="flex items-baseline justify-between gap-3 text-sm">
                 <span className={cx('flex items-center gap-1.5', r.mine ? 'font-semibold text-brand' : 'text-ink')}>
                   {!r.mine && (
@@ -787,19 +598,17 @@ function Comparison({
                   {r.name}
                 </span>
                 <span className={cx('tabular-nums', r.mine ? 'font-semibold text-brand' : 'font-medium text-ink')}>
-                  {focus === 'cost' ? taka(r.cost, lang, 2) : num(r.quality, lang, 2)}
+                  {taka(r.cost, lang, 2)}
                 </span>
               </div>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className={cx('h-full rounded-full', r.mine ? 'bg-brand-solid' : 'bg-line-strong')}
-                  style={{ width: `${Math.max(3, (v / max) * 100)}%` }}
+                  style={{ width: `${Math.max(3, (r.cost / max) * 100)}%` }}
                 />
               </div>
               <div className="mt-1 text-xs text-ink-3 tabular-nums">
-                {focus === 'cost'
-                  ? `${num(r.co2, lang)} g CO₂e · ${lang === 'bn' ? 'মান' : 'quality'} ${num(r.quality, lang, 2)}`
-                  : `${taka(r.cost, lang, 2)} · ${num(r.co2, lang)} g CO₂e`}
+                {`${num(r.co2, lang)} g CO₂e · ${lang === 'bn' ? 'মান' : 'quality'} ${num(r.quality, lang, 2)}`}
               </div>
             </li>
           )

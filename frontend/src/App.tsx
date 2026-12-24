@@ -3,9 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   Briefcase,
+  Building2,
   CalendarDays,
   ChartColumn,
   ExternalLink,
+  FlaskConical,
   House,
   Loader2,
   Moon,
@@ -20,10 +22,12 @@ import { AgentCopilot } from './components/AgentCopilot'
 import { EconomicsReport } from './components/EconomicsReport'
 import { FoodDatabase } from './components/FoodDatabase'
 import { FormulationLab } from './components/FormulationLab'
-import { ClientsPanel } from './components/consumer/ClientsPanel'
 import { FoodGuide } from './components/consumer/FoodGuide'
 import { CONSUMER_KEY } from './components/consumer/household'
 import { MealPlanner } from './components/consumer/MealPlanner'
+import { NutritionistDesk } from './components/nutritionist/NutritionistDesk'
+import { ReviewPage } from './components/nutritionist/ReviewPage'
+import { currentReview } from './components/nutritionist/reviewLink'
 import { MolecularLab } from './components/MolecularLab'
 import { AdvisorWizard } from './components/home/AdvisorWizard'
 import { AskAdvisor } from './components/home/AskAdvisor'
@@ -79,15 +83,17 @@ const REPO_URL = 'https://github.com/happinessisreal/sampurna-ai'
 
 /** Each audience has its own pages; the first one opens by default. */
 const SECTIONS: Record<Audience, Section[]> = {
-  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide', 'ask', 'trust', 'pilot'],
-  nutri: ['client', 'recipe', 'foods'],
-  biz: ['canteen', 'product', 'scale', 'taste', 'ai'],
+  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide', 'ask', 'trust', 'pilot', 'review'],
+  nutri: ['client'],
+  canteen: ['canteen'],
+  maker: ['product', 'scale', 'taste', 'foods', 'ai'],
 }
 /** Pages listed in the tab row (the rest open from the home screen and footer). */
 const TABS: Record<Audience, Section[]> = {
-  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide'],
+  home: ['home', 'advisor', 'plan', 'shopping', 'track', 'combos', 'guide', 'ask'],
   nutri: SECTIONS.nutri,
-  biz: SECTIONS.biz,
+  canteen: SECTIONS.canteen,
+  maker: SECTIONS.maker,
 }
 /** Phone bottom bar for the family app, like a mobile banking app. */
 const BOTTOM_NAV: Array<{ id: Section; icon: typeof House }> = [
@@ -99,19 +105,24 @@ const BOTTOM_NAV: Array<{ id: Section; icon: typeof House }> = [
 ]
 /** Pages that draw their own heading. */
 const OWN_HEADER: Section[] = ['home', 'advisor']
-/** Business pages that form a numbered flow: build the recipe, then cost and report it. */
+/** Food-maker pages that form a numbered flow: build the recipe, then cost and report it. */
 const FLOW: Section[] = ['product', 'scale']
 const AUDIENCES: Array<{ id: Audience; icon: typeof House; param: string }> = [
   { id: 'home', icon: House, param: 'home' },
   { id: 'nutri', icon: Stethoscope, param: 'nutritionist' },
-  { id: 'biz', icon: Briefcase, param: 'business' },
+  { id: 'canteen', icon: Building2, param: 'canteen' },
+  { id: 'maker', icon: FlaskConical, param: 'maker' },
 ]
 
 function initialRoute(): { audience: Audience; section: Section } {
   const q = new URLSearchParams(window.location.search)
-  const audience = AUDIENCES.find((a) => a.param === q.get('view'))?.id ?? 'home'
+  // Older links had canteens and food makers in one "business" area.
+  const view = q.get('view') === 'business' ? (SECTIONS.maker.includes(q.get('section') as Section) ? 'maker' : 'canteen') : q.get('view')
+  const audience = AUDIENCES.find((a) => a.param === view)?.id ?? 'home'
   // A shared plan link (?plan=ID) opens the weekly menu, which loads it.
   if (audience === 'home' && q.get('plan')) return { audience, section: 'plan' }
+  // A nutritionist's answer (?review=TOKEN).
+  if (audience === 'home' && q.get('review')) return { audience, section: 'review' }
 
   const sec = q.get('section') as Section | null
   return { audience, section: sec && SECTIONS[audience].includes(sec) ? sec : SECTIONS[audience][0] }
@@ -130,7 +141,8 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [route, setRoute] = useState(initialRoute)
   const firstRoute = useRef(true)
-  const lastSection = useRef<Record<Audience, Section>>({ home: 'home', nutri: 'client', biz: 'canteen' })
+  const toPros = useRef(false)
+  const lastSection = useRef<Record<Audience, Section>>({ home: 'home', nutri: 'client', canteen: 'canteen', maker: 'product' })
 
   const [health, setHealth] = useState<HealthInfo | null>(null)
   const [presets, setPresets] = useState<Preset[]>([])
@@ -166,7 +178,8 @@ export function App() {
     lastSection.current[audience] = section
     const q = new URLSearchParams()
     if (audience !== 'home') q.set('view', AUDIENCES.find((a) => a.id === audience)!.param)
-    if (section !== SECTIONS[audience][0]) q.set('section', section)
+    if (section === 'review' && currentReview()) q.set('review', currentReview())
+    else if (section !== SECTIONS[audience][0]) q.set('section', section)
     const plan = new URLSearchParams(window.location.search).get('plan')
     if (plan) q.set('plan', plan) // kept until the planner has loaded it
     const qs = q.toString()
@@ -176,6 +189,8 @@ export function App() {
       window.history[firstRoute.current ? 'replaceState' : 'pushState'](null, '', url || window.location.pathname)
     firstRoute.current = false
     window.scrollTo({ top: 0 })
+    if (toPros.current) document.getElementById('professionals')?.scrollIntoView()
+    toPros.current = false
   }, [audience, section])
 
   useEffect(() => {
@@ -189,9 +204,14 @@ export function App() {
     applyTheme(next) // before re-render, so charts read the new colours
     setTheme(next)
   }
-  const goAudience = (a: Audience) => setRoute({ audience: a, section: lastSection.current[a] })
   const goSection = (s: Section) => setRoute({ audience, section: s })
   const goHome = (s: Section) => setRoute({ audience: 'home', section: s })
+  /** The home page's list of professional areas. */
+  const goPros = () => {
+    toPros.current = true
+    if (audience === 'home' && section === 'home') document.getElementById('professionals')?.scrollIntoView({ behavior: 'smooth' })
+    else goHome('home')
+  }
   const goPro = (a: Audience, s: Section) => setRoute({ audience: a, section: s })
 
   // ---- Data ----
@@ -275,8 +295,8 @@ export function App() {
   }
 
   // ---- Page chrome ----
-  const audienceLabel: Record<Audience, string> = { home: t.aud_home, nutri: t.aud_nutri, biz: t.aud_biz }
-  const isRecipePage = section === 'recipe' || section === 'product'
+  const audienceLabel: Record<Audience, string> = { home: t.aud_home, nutri: t.aud_nutri, canteen: t.aud_canteen, maker: t.aud_maker }
+  const isRecipePage = section === 'product'
 
   const pageRight =
     section === 'plan' ? (
@@ -313,7 +333,6 @@ export function App() {
   ) : undefined
 
   const isHome = audience === 'home'
-  const proAudiences = AUDIENCES.filter((a) => a.id !== 'home')
   const langToggle = (
     <div className="flex items-center rounded-full border border-line bg-muted p-1" role="group" aria-label="Language">
       {(
@@ -337,25 +356,7 @@ export function App() {
       ))}
     </div>
   )
-  const proSwitch = (
-    <nav aria-label="Professional tools" className="flex w-full items-center gap-1 rounded-full border border-line bg-muted p-1 sm:w-auto">
-      {proAudiences.map(({ id, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => goAudience(id)}
-          aria-current={audience === id ? 'page' : undefined}
-          className={cx(
-            'flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition sm:flex-none',
-            audience === id ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink'
-          )}
-        >
-          <Icon className="h-3.5 w-3.5" />
-          {audienceLabel[id]}
-        </button>
-      ))}
-    </nav>
-  )
+  const area = AUDIENCES.find((a) => a.id === audience)!
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
@@ -369,13 +370,21 @@ export function App() {
             </span>
           </button>
 
-          {!isHome && <div className="order-last w-full sm:order-none sm:w-auto">{proSwitch}</div>}
+          {!isHome && (
+            <span className="order-last flex w-full items-center gap-1.5 text-sm font-semibold text-ink sm:order-none sm:w-auto">
+              <area.icon className="h-4 w-4 text-brand" />
+              {audienceLabel[audience]}
+              <button type="button" onClick={goPros} className={cx(btn.link, 'ml-2 text-xs font-medium')}>
+                {t.pro_other}
+              </button>
+            </span>
+          )}
 
           <div className="flex items-center gap-2">
             {isHome ? (
               <button
                 type="button"
-                onClick={() => goAudience('nutri')}
+                onClick={goPros}
                 className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-muted px-3 text-xs font-medium text-ink-2 transition hover:text-ink"
               >
                 <Briefcase className="h-3.5 w-3.5" />
@@ -421,7 +430,7 @@ export function App() {
                 )}
               >
                 <span className="flex items-center gap-2">
-                  {audience === 'biz' && FLOW.includes(s) && (
+                  {audience === 'maker' && FLOW.includes(s) && (
                     <NumberBadge n={FLOW.indexOf(s) + 1} lang={lang} size="sm" tone={s === section ? 'solid' : 'soft'} />
                   )}
                   {t[`sec_${s}`]}
@@ -430,8 +439,6 @@ export function App() {
             ))}
           </div>
         )}
-        {!isHome && <p className="-mt-3 mb-5 text-xs text-ink-3">{t.pro_note}</p>}
-
         {!OWN_HEADER.includes(section) && (
           <PageHeader title={t[`page_${section}_title`]} subtitle={t[`page_${section}_sub`]} right={pageRight} />
         )}
@@ -459,7 +466,8 @@ export function App() {
           />
         )}
         {section === 'guide' && <FoodGuide lang={lang} ingredients={plantIngs} />}
-        {section === 'client' && <ClientsPanel lang={lang} ingredients={plantIngs} baselines={baselines} />}
+        {section === 'client' && <NutritionistDesk lang={lang} ingredients={plantIngs} baselines={baselines} />}
+        {section === 'review' && <ReviewPage key={currentReview()} lang={lang} />}
         {section === 'canteen' && (
           <MealPlanner
             lang={lang}
@@ -468,13 +476,11 @@ export function App() {
             view="all"
             storageKey="sampurna.canteen.v1"
             institution
-            expert
           />
         )}
         {isRecipePage && (
           <FormulationLab
             lang={lang}
-            variant={section === 'recipe' ? 'nutrition' : 'business'}
             req={req}
             setReq={editReq}
             result={optResult}
@@ -493,7 +499,7 @@ export function App() {
             onRecalculateEconomics={handleRecalcEcon}
           />
         )}
-        {audience === 'biz' && FLOW.includes(section) && (
+        {audience === 'maker' && FLOW.includes(section) && (
           <div className="no-print mt-8 flex justify-between">
             {section === 'scale' ? (
               <button type="button" className={btn.secondary} onClick={() => goSection('product')}>

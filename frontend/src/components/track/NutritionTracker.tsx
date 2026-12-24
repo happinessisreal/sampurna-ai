@@ -23,6 +23,12 @@ interface Store {
 }
 const EMPTY: Store = { people: [], current: '', log: {} }
 
+/** People entered in the tracker, the current one first. */
+export function trackedPeople(): Profile[] {
+  const s = load()
+  return [...s.people].sort((a, b) => Number(b.id === s.current) - Number(a.id === s.current))
+}
+
 function load(): Store {
   try {
     const raw = localStorage.getItem(KEY)
@@ -33,7 +39,7 @@ function load(): Store {
   return EMPTY
 }
 
-const NUTRIENTS: Record<NutrientId, { en: string; bn: string; unit_en: string; unit_bn: string }> = {
+export const NUTRIENTS: Record<NutrientId, { en: string; bn: string; unit_en: string; unit_bn: string }> = {
   kcal: { en: 'Energy', bn: 'শক্তি', unit_en: 'kcal', unit_bn: 'কিলোক্যালরি' },
   protein: { en: 'Protein', bn: 'প্রোটিন', unit_en: 'g', unit_bn: 'গ্রাম' },
   carbs: { en: 'Carbohydrate', bn: 'শর্করা', unit_en: 'g', unit_bn: 'গ্রাম' },

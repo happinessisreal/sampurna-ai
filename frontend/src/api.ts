@@ -12,6 +12,7 @@ import type {
   RagHit,
   VisionInspectResponse,
 } from './types'
+import type { Chart } from './components/nutritionist/chart'
 
 async function jsonReq<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
@@ -62,6 +63,8 @@ export const api = {
         id: string
         name_en: string
         name_bn: string
+        kind: 'plant' | 'fish' | 'egg' | 'chicken'
+        staple: 'white_rice' | 'wheat_atta'
         score: NonNullable<OptimizeResponse['score']>
         chicken: { cost: number; co2: number }
       }>
@@ -74,11 +77,14 @@ export const api = {
     jsonReq<CombosResponse>(
       `/api/combos?price_tier=${encodeURIComponent(price_tier)}&avoid=${encodeURIComponent(avoid.join(','))}`
     ),
-  advisor: (question: string) =>
+  /** Names the foods in a picture (a data URL). */
+  scan: (image: string) =>
+    jsonReq<ScanResult>('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) }),
+  advisor: (question: string, image?: string) =>
     jsonReq<AdvisorResponse>('/api/advisor', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, image }),
     }),
   pareto: (req: OptimizeRequest) =>
     jsonReq<ParetoResponse>('/api/pareto', {
@@ -116,6 +122,11 @@ export const api = {
     }),
 }
 
+export interface ScanResult {
+  kind: 'ingredients' | 'meal' | 'menu' | 'receipt' | 'medical' | 'other'
+  items: Array<{ id: string | null; name_en: string; name_bn: string }>
+}
+
 export interface AdvisorResponse {
   advice: {
     answer: string
@@ -137,12 +148,17 @@ const post = <T>(url: string, body: unknown, method = 'POST') =>
   jsonReq<T>(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 export type Condition = 'none' | 'anaemia' | 'diabetes' | 'kidney' | 'pregnancy_t1' | 'pregnancy_t2' | 'pregnancy_t3'
+export type ReviewStatus = 'draft' | 'pending' | 'changes' | 'approved'
 export interface ClientRecord {
   id: string
   name: string
   notes: string
   condition: Condition
   plan: Record<string, unknown>
+  status: ReviewStatus
+  message: string
+  /** Opens the client's own page, where only an approved chart is shown. */
+  token: string
   created: number
   updated: number
 }
@@ -170,7 +186,12 @@ export const community = {
 }
 
 /** A nutritionist's private client list. The workspace key opens it; the server refuses requests without it. */
-type ClientBody = Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'>
+type ClientBody = Pick<ClientRecord, 'name' | 'notes' | 'condition' | 'plan'> & {
+  status?: ReviewStatus
+  message?: string
+  chart?: Chart
+  reviewer?: string
+}
 const withKey = <T>(key: string, path = '', method = 'GET', body?: unknown) =>
   jsonReq<T>(`/api/clients${path}`, {
     method,
@@ -179,10 +200,25 @@ const withKey = <T>(key: string, path = '', method = 'GET', body?: unknown) =>
   })
 export const clientList = {
   open: () => post<{ key: string }>('/api/clients/workspace', {}),
+  code: (key: string) => withKey<{ code: string }>(key, '/workspace'),
   list: (key: string) => withKey<ClientRecord[]>(key),
   create: (key: string, c: ClientBody) => withKey<ClientRecord>(key, '', 'POST', c),
   update: (key: string, id: string, c: ClientBody) => withKey<ClientRecord>(key, `/${encodeURIComponent(id)}`, 'PUT', c),
   remove: (key: string, id: string) => withKey<{ ok: boolean }>(key, `/${encodeURIComponent(id)}`, 'DELETE'),
+}
+
+export interface ReviewAnswer {
+  name: string
+  status: Exclude<ReviewStatus, 'draft'>
+  message: string
+  reviewer: string
+  decided: number | null
+  chart: Chart | null
+}
+/** A family sends its plan to a nutritionist and reads the answer with a private token. */
+export const reviews = {
+  send: (b: { code: string; name: string; note: string; plan: unknown; consent: boolean }) => post<{ token: string }>('/api/reviews', b),
+  read: (token: string) => jsonReq<ReviewAnswer>(`/api/reviews/${encodeURIComponent(token)}`),
 }
 
 export type PilotRole = 'family' | 'student' | 'nutritionist' | 'canteen'

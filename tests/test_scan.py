@@ -1,0 +1,58 @@
+"""Photo -> foods: the AI only names foods from a fixed list, and never makes up a result."""
+
+import base64
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.agent import advisor_agent, food_scan
+from backend.main import app
+
+client = TestClient(app)
+PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nrest").decode()
+
+
+def reply(monkeypatch, parsed):
+    monkeypatch.setattr(food_scan, "call_foundry_json", lambda *a, **k: (parsed, "m"))
+
+
+def test_ids_are_the_trackers_ids():
+    src = (Path(__file__).parents[1] / "frontend/src/components/track/foods.ts").read_text(encoding="utf-8")
+    assert set(re.findall(r"^\s*\{ id: '(\w+)'", src, re.M)) == food_scan.KNOWN
+
+
+def test_scan_keeps_known_ids_and_drops_repeats(monkeypatch):
+    reply(monkeypatch, {"kind": "ingredients", "items": [
+        {"id": "egg", "name_en": "Eggs", "name_bn": "ডিম"}, {"id": "egg", "name_en": "Egg", "name_bn": ""},
+        {"id": "dragonfruit", "name_en": "Dragon fruit", "name_bn": "ড্রাগন ফল"}, "junk", {"id": None}]})
+    r = client.post("/api/scan", json={"image": PNG}).json()
+    assert r["kind"] == "ingredients"
+    assert [(i["id"], i["name_en"]) for i in r["items"]] == [("egg", "Eggs"), (None, "Dragon fruit")]
+
+
+@pytest.mark.parametrize("kind", ["medical", "other", "nonsense"])
+def test_no_foods_from_reports_or_other_pictures(monkeypatch, kind):
+    reply(monkeypatch, {"kind": kind, "items": [{"id": "egg", "name_en": "Egg", "name_bn": "ডিম"}]})
+    assert client.post("/api/scan", json={"image": PNG}).json()["items"] == []
+
+
+def test_unreadable_photo_is_an_error_not_a_guess(monkeypatch):
+    reply(monkeypatch, None)
+    assert client.post("/api/scan", json={"image": PNG}).status_code == 503
+
+
+@pytest.mark.parametrize("bad", ["hello", "data:image/png;base64,aGVsbG8=", "data:text/html;base64,PGI+", "data:image/png;base64,%%%"])
+def test_only_real_pictures(monkeypatch, bad):
+    reply(monkeypatch, {"kind": "other"})
+    assert client.post("/api/scan", json={"image": bad}).status_code == 422
+    assert client.post("/api/advisor", json={"question": "What is this?", "image": bad}).status_code == 422
+
+
+def test_advisor_says_so_when_it_cannot_see_the_picture(monkeypatch):
+    monkeypatch.setattr(advisor_agent, "_agent", lambda vision=False: (None, None))
+    a = client.post("/api/advisor", json={"question": "এই খাবারটা কেমন?", "image": PNG}).json()["advice"]
+    assert "ছবি দেখতে পারছি না" in a["answer"]
+    a = client.post("/api/advisor", json={"question": "Is khichuri a complete protein?", "image": PNG}).json()["advice"]
+    assert "can't read pictures" in a["answer"] and "95%" in a["answer"]

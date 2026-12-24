@@ -1,5 +1,5 @@
 export type Lang = 'bn' | 'en'
-export type Audience = 'home' | 'nutri' | 'biz'
+export type Audience = 'home' | 'nutri' | 'canteen' | 'maker'
 export type Section =
   | 'home'
   | 'advisor'
@@ -13,7 +13,8 @@ export type Section =
   | 'pilot'
   | 'client'
   | 'canteen'
-  | 'recipe' | 'foods' | 'product' | 'scale' | 'taste' | 'ai'
+  | 'review'
+  | 'foods' | 'product' | 'scale' | 'taste' | 'ai'
 export type OptimizationMode = 'cheapest' | 'greenest' | 'most_complete' | 'balanced' | 'meat_analogue'
 export type ScoringStandard = 'fao_2013_diaas' | 'who_2007_pdcaas'
 export type PriceTier = 'open_market' | 'tcb_subsidized'

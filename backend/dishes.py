@@ -11,15 +11,15 @@ The web planner, the advisor chat and the SMS reply all use this module, so they
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from backend.core.baselines import compare_to_baselines
-from backend.core.data import PriceTier, list_plant_ingredients
+from backend.core.data import PriceTier, list_plant_ingredients, load_ingredients
 from backend.core.optimizer import OptimizeRequest, optimize_blend
-from backend.core.scoring import BlendScore
+from backend.core.scoring import BlendScore, score_blend
 
 router = APIRouter(prefix="/api")
 
@@ -51,6 +51,14 @@ DISHES: tuple[dict[str, Any], ...] = (
      "min": {"white_rice": 0.4}, "extra": ("red_lentil", "chickpea", "black_gram", "mung_bean")},
 )
 
+# Fish, egg and chicken plates: one ordinary piece each, and dal gives the rest of the protein.
+ANIMAL_DISHES: tuple[dict[str, Any], ...] = (
+    {"id": "egg_curry", "kind": "egg", "en": "Egg curry with dal", "bn": "ডিমের তরকারি ও ডাল", "food": "egg_farm", "piece_g": 50},
+    {"id": "fish_curry", "kind": "fish", "en": "Fish curry with dal", "bn": "মাছের ঝোল ও ডাল", "food": "fish_pangas_rohu", "piece_g": 60},
+    {"id": "chicken_curry", "kind": "chicken", "en": "Chicken curry with dal", "bn": "মুরগির ঝোল ও ডাল", "food": "chicken_broiler", "piece_g": 60},
+)
+DALS = ("red_lentil", "mung_bean", "black_gram", "chickpea")
+
 
 class DishesRequest(BaseModel):
     protein_g: float = Field(default=15.0, ge=5.0, le=100.0, description="Protein per serving")
@@ -65,6 +73,8 @@ class Dish(BaseModel):
     name_en: str
     name_bn: str
     score: BlendScore
+    kind: Literal["plant", "egg", "fish", "chicken"] = "plant"
+    staple: Literal["white_rice", "wheat_atta"] = "white_rice"  # more of what the dish is eaten with
 
 
 def _solve(req: DishesRequest, min_share: dict[str, float], allowed: set[str]) -> BlendScore | None:
@@ -94,17 +104,48 @@ def _solve(req: DishesRequest, min_share: dict[str, float], allowed: set[str]) -
         keep -= small
 
 
-def plan_dishes(req: DishesRequest) -> list[Dish]:
-    """Up to three affordable complete-protein dishes, cheapest first, each built on a different main food."""
+def _plant_dishes(req: DishesRequest) -> list[tuple[str, Dish]]:
+    """Every everyday plant dish that is possible, with its main food, cheapest first."""
     found: list[tuple[str, Dish]] = []
     for d in DISHES:
         sc = _solve(req, d["min"], {*d["min"], *d["extra"]})
         if sc is not None:
-            found.append((d["main"], Dish(id=d["id"], name_en=d["en"], name_bn=d["bn"], score=sc)))
-    found.sort(key=lambda x: x[1].score.cost_bdt)
+            staple = "wheat_atta" if "wheat_atta" in d["min"] else "white_rice"
+            found.append((d["main"], Dish(id=d["id"], name_en=d["en"], name_bn=d["bn"], score=sc, staple=staple)))
+    return sorted(found, key=lambda x: x[1].score.cost_bdt)
+
+
+def _animal_dishes(req: DishesRequest) -> list[Dish]:
+    foods = load_ingredients()
+
+    def allowed(fid: str) -> bool:
+        return fid not in req.exclude_ids and not set(foods[fid].allergens) & set(req.excluded_allergens)
+
+    dal = next((f for f in DALS if allowed(f)), None)
+    out = []
+    for d in ANIMAL_DISHES:
+        if not allowed(d["food"]):
+            continue
+        per_g = foods[d["food"]].protein_g_per_100g / 100
+        grams = {d["food"]: min(d["piece_g"], req.protein_g / per_g)}
+        rest = req.protein_g - grams[d["food"]] * per_g
+        if rest > 0.5 and dal:
+            grams[dal] = rest / (foods[dal].protein_g_per_100g / 100)
+        sc = score_blend(grams, price_tier=req.price_tier, price_overrides=req.price_overrides)
+        out.append(Dish(id=d["id"], name_en=d["en"], name_bn=d["bn"], score=sc, kind=d["kind"]))
+    return out
+
+
+def menu_dishes(req: DishesRequest) -> list[Dish]:
+    """Everything the weekly menu can choose from: plant dishes cheapest first, then egg, fish and chicken plates."""
+    return ([d for _, d in _plant_dishes(req)] or plan_dishes(req)) + _animal_dishes(req)
+
+
+def plan_dishes(req: DishesRequest) -> list[Dish]:
+    """Up to three affordable complete-protein dishes, cheapest first, each built on a different main food."""
     out: list[Dish] = []
     mains: set[str] = set()
-    for main, dish in found:
+    for main, dish in _plant_dishes(req):
         if main not in mains:
             mains.add(main)
             out.append(dish)
@@ -130,11 +171,10 @@ def protein_per_meal(daily_need_g: float, people: int, meals_per_day: int) -> in
     return min(40, max(5, math.floor(raw + 0.5)))
 
 
-def side_costs(meals: int, tier: PriceTier) -> dict[str, tuple[float, float]]:
-    """Rice and vegetables for `meals` servings: {id: (grams, cost)}."""
-    rice = next(i for i in list_plant_ingredients() if i.id == "white_rice")
+def side_costs(meals: int, tier: PriceTier, staple: str = "white_rice") -> dict[str, tuple[float, float]]:
+    """Rice (or atta, for ruti dishes) and vegetables for `meals` servings: {id: (grams, cost)}."""
     return {
-        "white_rice": (SIDE_RICE_G * meals, SIDE_RICE_G * meals / 1000 * rice.price_for_tier(tier)),
+        staple: (SIDE_RICE_G * meals, SIDE_RICE_G * meals / 1000 * load_ingredients()[staple].price_for_tier(tier)),
         "veg": (SIDE_VEG_G * meals, SIDE_VEG_G * meals / 1000 * VEG_PRICE_KG),
     }
 
@@ -159,7 +199,7 @@ def week_plan(
     meals = people * days * meals_per_day
     dish = options[0]
     foods = {i.id: [i.grams * meals, i.cost_bdt * meals] for i in dish.score.items}
-    for fid, (grams, cost) in side_costs(meals, price_tier).items():
+    for fid, (grams, cost) in side_costs(meals, price_tier, dish.staple).items():
         row = foods.setdefault(fid, [0.0, 0.0])
         row[0] += grams
         row[1] += cost
@@ -182,9 +222,9 @@ def week_plan(
 
 @router.post("/dishes")
 def dishes(req: DishesRequest) -> dict[str, Any]:
-    """Everyday complete-protein dishes for one serving, with the same protein from chicken for comparison."""
+    """Everything the weekly menu can choose from, per serving, with the same protein from chicken for comparison."""
     out = []
-    for d in plan_dishes(req):
+    for d in menu_dishes(req):
         chicken = next(
             b for b in compare_to_baselines(d.score, price_tier=req.price_tier, price_overrides=req.price_overrides)
             if b.baseline_id == "chicken_broiler"

@@ -21,25 +21,24 @@ import {
 import { community, type PriceMeta } from '../../api'
 import { num, plural, roundToTotal, taka } from '../../fmt'
 import { FOOD_INFO, foodName } from '../../foods'
-import { ALLERGEN_OPTIONS } from '../../i18n'
+import { HOUSEHOLD_ALLERGENS } from '../../i18n'
 import { Hint } from '../Hint'
-import { Badge, Card, CardHeader, Chip, FieldLabel, Meter, NumberBadge, NumberInput, Segmented, Skeleton, btn, cx, table } from '../ui'
+import { Badge, Card, CardHeader, Chip, FieldLabel, Meter, NumberInput, Segmented, Skeleton, btn, cx, table } from '../ui'
 import type { Ingredient, Lang } from '../../types'
 import { ProteinAdvisor } from './ProteinAdvisor'
-import { dishName, fetchRecipes, priceFor, schedule, sideFoodsPerDay, type Recipe } from './planMath'
+import { AnimalPicker, CookSteps, WeekGrid, foodAmount, menuHighlights, quantity, shopPrice } from './MenuParts'
+import { dishName, useMenu } from './planMath'
+import { averageDay, priceFor } from './weekMenu'
+import { ItemTable } from './PhotoItems'
+import { ReviewCard } from '../nutritionist/ReviewCard'
 import {
   CONDITIONS,
   CONSUMER_KEY,
   DAILY_NEEDS,
   KINDS,
-  DEFAULT_PLAN,
   EGG_G,
-  FISH_G,
   OWN_PLAN_KEY,
   PLAN_SHARE,
-  SIDE_RICE_G,
-  SIDE_VEG_G,
-  VEG,
   conditionFor,
   effectiveMembers,
   householdNeed,
@@ -50,26 +49,13 @@ import {
   planSharePct,
   portionFactor,
   proteinPerMeal,
+  readPlan,
   scaleNutrients,
   type Nutrients,
   type Plan,
 } from './household'
 
 export type PlannerView = 'plan' | 'shopping' | 'all'
-
-/** Nutrients in `grams` of a food from the ingredient table (per-100 g values). */
-function perGrams(ing: Ingredient | undefined, grams: number): Nutrients {
-  if (!ing || grams <= 0) return { grams: 0, protein: 0, kcal: 0, iron: 0, zinc: 0, fibre: 0 }
-  const k = grams / 100
-  return {
-    grams,
-    protein: ing.protein_g_per_100g * k,
-    kcal: (4 * (ing.protein_g_per_100g + ing.carbs_g_per_100g) + 9 * ing.fat_g_per_100g) * k,
-    iron: ing.iron_mg_per_100g * k,
-    zinc: ing.zinc_mg_per_100g * k,
-    fibre: ing.fiber_g_per_100g * k,
-  }
-}
 
 const stored = (key: string): string | null => {
   try {
@@ -84,50 +70,37 @@ export function MealPlanner({
   ingredients,
   view,
   storageKey,
-  expert = false,
   institution = false,
   onNavigate,
   baselines = [],
-  initialPlan,
-  onPlanChange,
-  printHeader,
   aboveNav = false,
 }: {
   lang: Lang
   ingredients: Ingredient[]
   view: PlannerView
   storageKey: string
-  expert?: boolean
   /** Canteen / school scale: head-counts per group, purchase order, impact. */
   institution?: boolean
-  onNavigate?: (view: 'plan' | 'shopping') => void
-  /** Animal foods (eggs, fish) used for optional extras. */
+  onNavigate?: (view: 'plan' | 'shopping' | 'review') => void
+  /** Animal foods (eggs, fish, chicken). */
   baselines?: Ingredient[]
-  /** Start from this plan instead of the browser's saved one (e.g. a nutritionist's client). */
-  initialPlan?: Plan
-  onPlanChange?: (p: Plan) => void
-  /** Shown at the top of printouts, e.g. "Prepared by …". */
-  printHeader?: string
   /** The page has a phone bottom navigation bar: keep the running total above it. */
   aboveNav?: boolean
 }) {
   const [plan, setPlan] = useState<Plan>(() => {
-    const p = initialPlan ? { ...DEFAULT_PLAN, ...initialPlan } : loadPlan(storageKey)
-    return institution && !p.counts ? { ...p, counts: { adult: 300 }, days: 26, mealsPerDay: 1, budget: 100000 } : p
+    const p = loadPlan(storageKey)
+    return institution && !p.counts ? { ...p, counts: { adult: 300 }, days: 26, mealsPerDay: 1, budget: 200000 } : p
   })
   const [meta, setMeta] = useState<PriceMeta | null>(null)
   const [crowd, setCrowd] = useState<Record<string, { median: number; reports: number }>>({})
   const [share, setShare] = useState<{ url: string; qr: string } | null>(null)
-  const [recipes, setRecipes] = useState<Recipe[] | null>(null)
-  const [busy, setBusy] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [shareError, setShareError] = useState(false)
   const [openRow, setOpenRow] = useState<string | null>(null)
-  const reqId = useRef(0)
   const initial = useRef(plan)
   const hadPlan = useRef(storageKey === CONSUMER_KEY && stored(CONSUMER_KEY) !== null)
   const [ownPlan, setOwnPlan] = useState<string | null>(() => (storageKey === CONSUMER_KEY ? stored(OWN_PLAN_KEY) : null))
   const closeShared = (restore: boolean) => {
-    if (restore && ownPlan) setPlan({ ...DEFAULT_PLAN, ...(JSON.parse(ownPlan) as Partial<Plan>) })
+    if (restore && ownPlan) setPlan(readPlan(JSON.parse(ownPlan)))
     localStorage.removeItem(OWN_PLAN_KEY)
     setOwnPlan(null)
   }
@@ -152,7 +125,7 @@ export function MealPlanner({
             localStorage.setItem(OWN_PLAN_KEY, own)
             setOwnPlan(own)
           }
-          setPlan({ ...DEFAULT_PLAN, ...(r.data as Partial<Plan>) })
+          setPlan(readPlan(r.data))
         })
         .catch(() => undefined)
         .finally(() => {
@@ -165,8 +138,7 @@ export function MealPlanner({
 
   const members = useMemo(() => effectiveMembers(plan), [plan])
   const people = members.length
-  const servingsPerDay = people * plan.mealsPerDay
-  const meals = servingsPerDay * plan.days
+  const meals = people * plan.mealsPerDay * plan.days
   const protein = proteinPerMeal(plan)
   /** Kidney disease: the protein figure is a ceiling, so nothing here may suggest eating more. */
   const limited = plan.condition === 'kidney'
@@ -177,103 +149,48 @@ export function MealPlanner({
     } catch {
       /* storage unavailable */
     }
-    onPlanChange?.(plan)
-    const id = ++reqId.current
-    setBusy(true)
-    const timer = setTimeout(async () => {
-      try {
-        const r = await fetchRecipes(plan, protein)
-        if (id !== reqId.current) return
-        setRecipes(r)
-        setError(null)
-      } catch (e) {
-        if (id === reqId.current) setError(e instanceof Error ? e.message : String(e))
-      } finally {
-        if (id === reqId.current) setBusy(false)
-      }
-    }, 350)
-    return () => clearTimeout(timer)
-    // The plan fully determines the request; protein is derived from it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan, storageKey])
 
-  const ingById = useMemo(
-    () => Object.fromEntries([...ingredients, ...baselines].map((i) => [i.id, i])),
-    [ingredients, baselines]
-  )
+  const { dishes, menu, foods: ingById, busy, error } = useMenu(plan, ingredients, baselines)
   const nameOf = (id: string) =>
-    id === 'veg' ? tr('Seasonal vegetables', 'মৌসুমি সবজি') : foodName(id, lang, ingById[id]?.name ?? id)
+    foodName(id, lang, ingById[id]?.name ?? id)
   const priceOf = (id: string) => priceFor(plan, ingById, id)
-  const fmtQty = (g: number) => (g >= 1000 ? `${n0(g / 1000, 2)} ${tr('kg', 'কেজি')}` : `${n0(g)} ${tr('g', 'গ্রাম')}`)
+  const qty = (id: string, g: number) => quantity(id, g, lang)
 
-  const list = recipes ?? []
-  // Rice and vegetables with every meal, and eggs / fish per person per week.
-  const riceG = plan.fullMeal ? (plan.condition === 'diabetes' ? SIDE_RICE_G / 2 : SIDE_RICE_G) : 0
-  const vegG = plan.fullMeal ? SIDE_VEG_G : 0
-  const sideFoods = sideFoodsPerDay(plan)
-  const fixedPerDay = sideFoods.reduce((s, [id, g]) => s + (g / 1000) * priceOf(id), 0)
-  const picks = useMemo(
-    () => schedule(list, plan.days, servingsPerDay, plan.budget - fixedPerDay * plan.days),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [recipes, plan.days, servingsPerDay, plan.budget, fixedPerDay]
-  )
-  // Shopping list: every food over all days (protein dishes + sides + extras).
-  const shoppingRows = useMemo(() => {
-    const acc: Record<string, { grams: number; cost: number; verified: boolean }> = {}
-    const add = (id: string, grams: number, cost: number, verified: boolean) => {
-      if (grams <= 0) return
-      const a = (acc[id] ??= { grams: 0, cost: 0, verified: true })
-      a.grams += grams
-      a.cost += cost
-      a.verified &&= verified
-    }
-    picks.forEach((p) => {
-      const r = list[p]
-      if (!r) return
-      for (const it of r.score.items) add(it.id, it.grams * servingsPerDay, it.cost_bdt * servingsPerDay, it.verified)
-    })
-    if (list.length)
-      for (const [id, g] of sideFoods) {
-        const grams = g * plan.days
-        add(id, grams, (grams / 1000) * priceOf(id), id === 'veg' ? false : ingById[id]?.verified ?? false)
-      }
-    return Object.entries(acc).sort((a, b) => b[1].grams - a[1].grams)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picks, recipes, servingsPerDay, fixedPerDay, plan.days, plan.myPrices, plan.priceTier])
-  const planCost = list.length
-    ? shoppingRows.filter(([id]) => !plan.pantry.includes(id)).reduce((s, [, v]) => s + v.cost, 0)
-    : 0
+  const shopping = menu?.rows ?? []
+  // Printed rows add up exactly to the printed total. Food already at home costs nothing more.
+  const toBuy = shopping.filter((v) => !plan.pantry.includes(v.id))
+  const rounded = roundToTotal(toBuy.map((v) => v.cost))
+  const rowCost = Object.fromEntries(toBuy.map((v, i) => [v.id, rounded[i]]))
+  const planCost = toBuy.reduce((s, v) => s + v.cost, 0)
   const left = plan.budget - planCost
-  const enough = list.length > 0 && left >= -0.5
+  const enough = menu !== null && left >= -0.5
   const spentPct = plan.budget > 0 ? (planCost / plan.budget) * 100 : 100
-  // Food already at home costs nothing more.
-  const cheapestDay = list.length
-    ? list[0].score.items.filter((i) => !plan.pantry.includes(i.id)).reduce((s, i) => s + i.cost_bdt * servingsPerDay, 0) +
-      sideFoods.filter(([id]) => !plan.pantry.includes(id)).reduce((s, [id, g]) => s + (g / 1000) * priceOf(id), 0)
-    : 0
-  const affordableDays = cheapestDay > 0 ? Math.floor(plan.budget / cheapestDay) : 0
-  const used = Array.from(new Set(picks)).filter((p) => p < list.length)
-
-  const shopping = shoppingRows
-  // Printed rows add up exactly to the printed total.
-  const toBuy = shopping.filter(([id]) => !plan.pantry.includes(id))
-  const rounded = roundToTotal(toBuy.map(([, v]) => v.cost))
-  const rowCost = Object.fromEntries(toBuy.map(([id], i) => [id, rounded[i]]))
-  const totalGrams = shopping.filter(([id]) => !plan.pantry.includes(id)).reduce((s, [, v]) => s + v.grams, 0)
+  const minPerDay = menu ? menu.minCost / plan.days : 0
+  const affordableDays = minPerDay > 0 ? Math.floor(plan.budget / minPerDay) : 0
+  const asked = [plan.fishMeals, plan.eggMeals, plan.chickenMeals].some((v) => v) || Object.keys(plan.swaps).length > 0
+  // Each dish on the menu once, with how often it is cooked in the whole plan.
+  const used = Object.values(
+    (menu?.week ?? []).reduce<Record<string, { dish: NonNullable<typeof menu>['week'][number][number]; times: number }>>((acc, day, d) => {
+      for (const dish of day) acc[dish.id] = { dish, times: (acc[dish.id]?.times ?? 0) + menu!.repeats[d] }
+      return acc
+    }, {})
+  )
 
   const showPlan = view !== 'shopping'
   const showShopping = view !== 'plan'
-  const loadingFirst = busy && !recipes
+  const loadingFirst = busy && !menu
 
   const sharePlan = async () => {
+    setShareError(false)
     try {
-      const { id } = await community.savePlan(plan, institution ? 'canteen' : expert ? 'client' : 'household')
+      const { id } = await community.savePlan(plan, institution ? 'canteen' : 'household')
       const url = `${window.location.origin}/?plan=${id}`
       const qr = await QRCode.toDataURL(url, { margin: 1, width: 200 })
       setShare({ url, qr })
       navigator.clipboard?.writeText(url).catch(() => undefined)
     } catch {
-      setError(tr('Could not save the plan for sharing.', 'শেয়ারের জন্য পরিকল্পনা সংরক্ষণ করা যায়নি।'))
+      setShareError(true)
     }
   }
 
@@ -305,14 +222,11 @@ export function MealPlanner({
       .catch(() => undefined)
   }
 
-  const qtyLabel = (id: string, grams: number) =>
-    id === 'egg_farm' ? tr(`${n0(Math.ceil(grams / EGG_G))} eggs`, `${n0(Math.ceil(grams / EGG_G))}টি ডিম`) : fmtQty(grams)
-
   const readAloud = () => {
     if (!('speechSynthesis' in window)) return
     const items = shopping
-      .filter(([id]) => !plan.pantry.includes(id))
-      .map(([id, v]) => `${nameOf(id)}, ${qtyLabel(id, v.grams)}`)
+      .filter((v) => !plan.pantry.includes(v.id))
+      .map((v) => `${nameOf(v.id)}, ${qty(v.id, v.grams)}`)
     const text = `${tr('Shopping list', 'বাজারের তালিকা')}. ${items.join('. ')}. ${tr('Total', 'মোট')} ${Math.round(planCost)} ${tr('taka', 'টাকা')}.`
     const u = new SpeechSynthesisUtterance(text)
     u.lang = lang === 'bn' ? 'bn-BD' : 'en-IN'
@@ -327,7 +241,6 @@ export function MealPlanner({
       <CardHeader
         icon={Users}
         title={plan.counts ? tr('How many people a day?', 'দিনে কতজন খাবেন?') : tr('Who is eating?', 'কারা খাবেন?')}
-        subtitle={expert && !plan.counts ? tr('Add each person with their weight for an exact need.', 'সঠিক হিসাবের জন্য প্রত্যেকের ওজন দিন।') : undefined}
       />
       {plan.counts ? (
         <div className="space-y-2">
@@ -353,7 +266,7 @@ export function MealPlanner({
           </p>
         </div>
       ) : (
-        <ProteinAdvisor lang={lang} members={plan.members} onChange={(members) => update({ members })} expert={expert} condition={plan.condition} sharePct={limited ? undefined : planSharePct(plan)} />
+        <ProteinAdvisor lang={lang} members={plan.members} onChange={(members) => update({ members })} condition={plan.condition} sharePct={limited ? undefined : planSharePct(plan)} />
       )}
     </Card>
   )
@@ -406,6 +319,10 @@ export function MealPlanner({
         </p>
       </div>
 
+      <div className="mt-5">
+        <AnimalPicker lang={lang} plan={plan} onChange={update} />
+      </div>
+
       <details className="group mt-5 border-t border-line pt-4">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
           <SlidersHorizontal className="h-4 w-4" />
@@ -425,49 +342,10 @@ export function MealPlanner({
             />
             <p className="mt-1 text-xs text-ink-3">
               {plan.fullMeal
-                ? tr('Adds rice and seasonal vegetables to every meal.', 'প্রতি বেলায় ভাত ও মৌসুমি সবজি যোগ হবে।')
+                ? tr('Adds rice (or ruti) and seasonal vegetables to every meal.', 'প্রতি বেলায় ভাত (বা রুটি) ও মৌসুমি সবজি যোগ হবে।')
                 : tr('Only the protein dish; you add your own rice and vegetables.', 'শুধু প্রোটিনের পদ; ভাত-সবজি আপনি যোগ করবেন।')}
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel>{tr('Eggs a week, each', 'জনপ্রতি সপ্তাহে ডিম')}</FieldLabel>
-              <Segmented
-                value={String(plan.eggsPerWeek)}
-                options={[0, 2, 4, 7].map((v) => [String(v), n0(v)] as const)}
-                onChange={(v) => update({ eggsPerWeek: Number(v) })}
-              />
-            </div>
-            <div>
-              <FieldLabel>{tr('Fish a week, each', 'জনপ্রতি সপ্তাহে মাছ')}</FieldLabel>
-              <Segmented
-                value={String(plan.fishPerWeek)}
-                options={[0, 1, 2, 3].map((v) => [String(v), n0(v)] as const)}
-                onChange={(v) => update({ fishPerWeek: Number(v) })}
-              />
-            </div>
-          </div>
-          {expert && (
-            <div>
-              <FieldLabel>{tr("Client's health condition (first person)", 'ক্লায়েন্টের স্বাস্থ্য অবস্থা (প্রথম ব্যক্তি)')}</FieldLabel>
-              <select
-                value={plan.condition}
-                onChange={(e) => update({ condition: e.target.value as Plan['condition'] })}
-                className="h-10 w-full rounded-xl border border-line-strong bg-canvas px-2 text-sm text-ink"
-              >
-                {CONDITIONS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {tr(c.en, c.bn)}
-                  </option>
-                ))}
-              </select>
-              {plan.condition !== 'none' && (
-                <p className="mt-1 text-xs text-ink-3">
-                  {tr(CONDITIONS.find((c) => c.id === plan.condition)!.note_en, CONDITIONS.find((c) => c.id === plan.condition)!.note_bn)}
-                </p>
-              )}
-            </div>
-          )}
           <div>
             <FieldLabel>
               {tr('Prices', 'দাম')}
@@ -485,7 +363,7 @@ export function MealPlanner({
           <div>
             <FieldLabel>{tr('Allergies — tap to avoid', 'অ্যালার্জি — বাদ দিতে চাপুন')}</FieldLabel>
             <div className="flex flex-wrap gap-2">
-              {ALLERGEN_OPTIONS.map((a) => {
+              {HOUSEHOLD_ALLERGENS.map((a) => {
                 const on = plan.avoidAllergens.includes(a.id)
                 return (
                   <Chip
@@ -538,12 +416,12 @@ export function MealPlanner({
           <p className="mt-0.5 text-sm text-ink-2">
             {enough
               ? tr(
-                  `${tk(planCost)} for ${n0(plan.days)} days · ${tk(Math.max(0, left))} left over`,
-                  `${n0(plan.days)} দিনে ${tk(planCost)} · ${tk(Math.max(0, left))} বাকি`
-                )
+                  `This menu uses ${tk(planCost)} of your ${tk(plan.budget)} for ${n0(plan.days)} days.`,
+                  `এই মেনুতে ${n0(plan.days)} দিনে আপনার ${tk(plan.budget)}-এর মধ্যে ${tk(planCost)} লাগবে।`
+                ) + (left > plan.budget * 0.1 ? tr(` ${tk(left)} is left to save.`, ` ${tk(left)} হাতে থাকবে।`) : '')
               : tr(
-                  `The cheapest healthy plan costs ${tk(planCost)} — ${tk(-left)} more than you have.`,
-                  `সবচেয়ে সস্তা স্বাস্থ্যকর পরিকল্পনায় ${tk(planCost)} — আপনার চেয়ে ${tk(-left)} বেশি।`
+                  `${asked ? 'The menu you asked for' : 'The cheapest healthy menu'} costs ${tk(planCost)}: ${tk(-left)} more than you have.`,
+                  `${asked ? 'আপনার চাওয়া মেনুতে' : 'সবচেয়ে সস্তা স্বাস্থ্যকর পরিকল্পনায়'} ${tk(planCost)} লাগবে, আপনার বাজেটের চেয়ে ${tk(-left)} বেশি।`
                 )}
           </p>
         </div>
@@ -557,6 +435,11 @@ export function MealPlanner({
       {!enough && (
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
           <span>{tr('You could:', 'আপনি পারেন:')}</span>
+          {asked && (
+            <button type="button" className={btn.link} onClick={() => update({ fishMeals: null, eggMeals: null, chickenMeals: null, swaps: {} })}>
+              {tr('let the budget choose fish and eggs', 'মাছ-ডিম বাজেট অনুযায়ী ধরুন')}
+            </button>
+          )}
           {affordableDays > 0 && affordableDays < plan.days && (
             <button type="button" className={btn.link} onClick={() => update({ days: affordableDays })}>
               {tr(`plan ${n0(affordableDays)} days`, `${n0(affordableDays)} দিনের পরিকল্পনা`)}
@@ -578,6 +461,9 @@ export function MealPlanner({
           {tr('Share this plan', 'পরিকল্পনা শেয়ার করুন')}
         </button>
       </div>
+      {shareError && (
+        <p className="mt-2 text-sm text-warn-ink">{tr('Could not save the plan for sharing.', 'শেয়ারের জন্য পরিকল্পনা সংরক্ষণ করা যায়নি।')}</p>
+      )}
       {share && (
         <div className="no-print mt-3 flex items-center gap-4 rounded-xl border border-line bg-canvas p-3">
           <img src={share.qr} alt={tr('QR code for the plan link', 'পরিকল্পনার লিংকের QR কোড')} className="h-24 w-24 rounded-lg bg-white p-1" />
@@ -609,76 +495,23 @@ export function MealPlanner({
         subtitle={
           plan.days > 7
             ? tr(`Repeat this week for all ${n0(plan.days)} days.`, `${n0(plan.days)} দিন জুড়ে এই সপ্তাহ বারবার চলবে।`)
-            : tr('One main dish a day — every one is a complete protein.', 'দিনে একটি প্রধান পদ — প্রতিটিতে সম্পূর্ণ প্রোটিন।')
+            : tr('Every meal comes with rice or ruti and vegetables.', 'প্রতি বেলায় সাথে ভাত বা রুটি ও সবজি থাকবে।')
         }
       />
-      <ol className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        {picks.slice(0, 7).map((p, d) => {
-          const r = list[p]
-          if (!r) return null
-          return (
-            <li key={d} className="rounded-xl border border-line bg-canvas p-3">
-              <div className="text-xs font-medium text-ink-3">{tr(`Day ${n0(d + 1)}`, `দিন ${n0(d + 1)}`)}</div>
-              <div className="mt-0.5 font-semibold text-ink">{dishName(r, lang)}</div>
-              <div className="mt-1 flex items-center justify-between text-xs text-ink-3">
-                <span className="tabular-nums">
-                  {tk(r.score.cost_bdt * servingsPerDay)} {people > 1 && tr('for all', 'সবার')} · {n0(r.score.total_protein_g * plan.mealsPerDay)} {tr('g', 'গ্রা')}{' '}
-                  {people > 1 ? tr('protein each', 'প্রোটিন জনপ্রতি') : tr('protein', 'প্রোটিন')}
-                </span>
-                {r.score.is_complete_protein && <CheckCircle2 className="h-3.5 w-3.5 text-brand" aria-label="complete protein" />}
-              </div>
-            </li>
-          )
-        })}
-      </ol>
+      {menu && dishes && (
+        <>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {menuHighlights(menu, lang).map((x) => (
+              <Badge key={x}>{x}</Badge>
+            ))}
+          </div>
+          <WeekGrid lang={lang} week={menu.week} dishes={dishes} swaps={plan.swaps} onSwap={(swaps) => update({ swaps })} />
+        </>
+      )}
     </Card>
   )
 
-  // Average nutrients of one standard portion across the days actually planned.
-  const avgMeal: Nutrients | null = useMemo(() => {
-    const ns = picks.map((p) => list[p]).filter(Boolean).map((r) => mealNutrients(r.score))
-    if (!ns.length) return null
-    const sum = ns.reduce((a, b) => ({
-      grams: a.grams + b.grams,
-      protein: a.protein + b.protein,
-      kcal: a.kcal + b.kcal,
-      iron: a.iron + b.iron,
-      zinc: a.zinc + b.zinc,
-      fibre: a.fibre + b.fibre,
-    }))
-    const dish = scaleNutrients(sum, 1 / ns.length)
-    // Add the rice and vegetables served with each portion.
-    const add = (n: Nutrients, b: Partial<Nutrients>): Nutrients => ({
-      grams: n.grams + (b.grams ?? 0),
-      protein: n.protein + (b.protein ?? 0),
-      kcal: n.kcal + (b.kcal ?? 0),
-      iron: n.iron + (b.iron ?? 0),
-      zinc: n.zinc + (b.zinc ?? 0),
-      fibre: n.fibre + (b.fibre ?? 0),
-    })
-    return add(add(dish, perGrams(ingById.white_rice, riceG)), {
-      grams: vegG,
-      protein: (VEG.protein * vegG) / 100,
-      kcal: ((4 * (VEG.protein + VEG.carbs) + 9 * VEG.fat) * vegG) / 100,
-      iron: (VEG.iron * vegG) / 100,
-      zinc: (VEG.zinc * vegG) / 100,
-      fibre: (VEG.fibre * vegG) / 100,
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picks, recipes, riceG, vegG, ingById])
-  // Eggs and fish per person per day.
-  const extrasDay: Nutrients = (() => {
-    const e = perGrams(ingById.egg_farm, (plan.eggsPerWeek * EGG_G) / 7)
-    const f = perGrams(ingById.fish_pangas_rohu, (plan.fishPerWeek * FISH_G) / 7)
-    return {
-      grams: e.grams + f.grams,
-      protein: e.protein + f.protein,
-      kcal: e.kcal + f.kcal,
-      iron: e.iron + f.iron,
-      zinc: e.zinc + f.zinc,
-      fibre: e.fibre + f.fibre,
-    }
-  })()
+  const avgDay = menu && averageDay(plan, menu, ingById)
 
   const g = tr('g', 'গ্রা')
   const strip = (n: Nutrients, complete: boolean) => (
@@ -709,13 +542,13 @@ export function MealPlanner({
       }))
     : members.map((m, i) => ({ m, i, label: memberLabel(members, i, lang), count: 1 }))
   const pctOf = (v: number, need: number) => (need > 0 ? (v / need) * 100 : 0)
-  const peopleCard = avgMeal && (
+  const peopleCard = avgDay && (
     <Card>
       <CardHeader
         icon={HeartPulse}
         title={tr('What each person gets', 'প্রত্যেকে কী পাবেন')}
         subtitle={tr(
-          `Per day from this plan (${n0(plan.mealsPerDay)} meals), as a share of their daily need`,
+          `Per day from this plan (${n0(plan.mealsPerDay)} ${plural(plan.mealsPerDay, 'meal', 'meals')}), as a share of their daily need`,
           `এই পরিকল্পনা থেকে দিনে (${n0(plan.mealsPerDay)} বেলা), দৈনিক চাহিদার কত ভাগ`
         )}
       />
@@ -723,16 +556,7 @@ export function MealPlanner({
         {profiles.map(({ m, i, label, count }) => {
           const cond = conditionFor(members, m, plan.condition)
           const f = portionFactor(m, members, plan.condition)
-          const meal = scaleNutrients(avgMeal, f)
-          const dayRaw = scaleNutrients(meal, plan.mealsPerDay)
-          const day = {
-            ...dayRaw,
-            protein: dayRaw.protein + extrasDay.protein,
-            kcal: dayRaw.kcal + extrasDay.kcal,
-            iron: dayRaw.iron + extrasDay.iron,
-            zinc: dayRaw.zinc + extrasDay.zinc,
-            fibre: dayRaw.fibre + extrasDay.fibre,
-          }
+          const day = scaleNutrients(avgDay, f)
           const base = DAILY_NEEDS[m.kind]
           const needs = cond === 'anaemia' ? { ...base, iron: base.iron * 1.5 } : base
           const pNeed = memberNeed(m, cond)
@@ -750,8 +574,8 @@ export function MealPlanner({
                 </span>
                 <span className="text-xs text-ink-3 tabular-nums">
                   {tr(
-                    `${n0(meal.grams)} g dry · ${n0(meal.protein, 1)} g protein per meal`,
-                    `প্রতি বেলায় শুকনো ${n0(meal.grams)} গ্রা · প্রোটিন ${n0(meal.protein, 1)} গ্রা`
+                    `about ${n0(day.protein / plan.mealsPerDay)} g protein per meal`,
+                    `প্রতি বেলায় প্রোটিন প্রায় ${n0(day.protein / plan.mealsPerDay)} গ্রা`
                   )}
                 </span>
               </div>
@@ -770,22 +594,22 @@ export function MealPlanner({
                     )}
                   </p>
                 )}
-                <div className={cx('grid gap-x-4 gap-y-2', expert ? 'grid-cols-2' : 'grid-cols-2')}>
+                <div className={'grid grid-cols-2 gap-x-4 gap-y-2'}>
                   <Meter
                     compact
                     label={tr('Iron', 'আয়রন')}
-                    value={expert ? `${n0(day.iron, 1)} mg · ${n0(pctOf(day.iron, needs.iron))}%` : `${n0(pctOf(day.iron, needs.iron))}%`}
+                    value={institution ? `${n0(day.iron, 1)} mg · ${n0(pctOf(day.iron, needs.iron))}%` : `${n0(pctOf(day.iron, needs.iron))}%`}
                     pct={pctOf(day.iron, needs.iron)}
                     good={40}
                   />
                   <Meter
                     compact
                     label={tr('Energy', 'শক্তি')}
-                    value={expert ? `${n0(day.kcal)} kcal · ${n0(pctOf(day.kcal, needs.kcal))}%` : `${n0(pctOf(day.kcal, needs.kcal))}%`}
+                    value={institution ? `${n0(day.kcal)} kcal · ${n0(pctOf(day.kcal, needs.kcal))}%` : `${n0(pctOf(day.kcal, needs.kcal))}%`}
                     pct={pctOf(day.kcal, needs.kcal)}
                     good={0}
                   />
-                  {expert && (
+                  {institution && (
                     <>
                       <Meter
                         compact
@@ -816,20 +640,21 @@ export function MealPlanner({
             'কিডনি রোগে প্রোটিনের এই অঙ্ক দৈনিক সর্বোচ্চ সীমা, লক্ষ্য নয়। এই পরিকল্পনাতেই সীমার বেশির ভাগ পূরণ হয়: চিকিৎসক না বললে অন্য প্রোটিন খাবার যোগ করবেন না। '
           )}
         {tr(
-          `${limited ? '' : `The planned dishes give about ${planSharePct(plan)}% of the protein needed; rice, vegetables, fruit and milk add more. `}Energy mostly comes from rice and oil, so a low energy % here is expected. Needs are approximate reference values, not medical advice.`,
-          `${limited ? '' : `পরিকল্পনার পদগুলো প্রয়োজনীয় প্রোটিনের প্রায় ${n0(planSharePct(plan))}% দেয়; ভাত, সবজি, ফল ও দুধ থেকে আরও আসে। `}শক্তি মূলত ভাত ও তেল থেকে আসে, তাই এখানে শক্তির % কম হওয়াই স্বাভাবিক। চাহিদাগুলো আনুমানিক — চিকিৎসা পরামর্শ নয়।`
+          `${limited ? '' : `The figures cover the planned meals only; other food in the day adds more. `}Energy mostly comes from rice and oil, so a low energy % here is expected. Needs are approximate reference values, not medical advice.`,
+          `${limited ? '' : `এখানে শুধু পরিকল্পনার বেলাগুলোর হিসাব; দিনের অন্য খাবার থেকে আরও আসে। `}শক্তি মূলত ভাত ও তেল থেকে আসে, তাই এখানে শক্তির % কম হওয়াই স্বাভাবিক। চাহিদাগুলো আনুমানিক — চিকিৎসা পরামর্শ নয়।`
         )}
       </p>
     </Card>
   )
 
   // Canteen / school impact compared with serving chicken for the same protein.
-  const chickenCost = picks.reduce((s2, p) => s2 + (list[p]?.chicken?.cost ?? 0) * servingsPerDay, 0)
-  const dishCo2 = picks.reduce((s2, p) => s2 + (list[p]?.score.co2e_g ?? 0) * servingsPerDay, 0)
-  const chickenCo2 = picks.reduce((s2, p) => s2 + (list[p]?.chicken?.co2 ?? 0) * servingsPerDay, 0)
-  const dishCost = picks.reduce((s2, p) => s2 + (list[p]?.score.cost_bdt ?? 0) * servingsPerDay, 0)
-  const proteinKg = picks.reduce((s2, p) => s2 + (list[p]?.score.total_protein_g ?? 0) * servingsPerDay, 0) / 1000
-  const impactCard = institution && list.length > 0 && (
+  const sum = (f: (d: (typeof used)[number]['dish']) => number) => used.reduce((x, u) => x + f(u.dish) * u.times * people, 0)
+  const chickenCost = sum((d) => d.chicken?.cost ?? 0)
+  const dishCo2 = sum((d) => d.score.co2e_g)
+  const chickenCo2 = sum((d) => d.chicken?.co2 ?? 0)
+  const dishCost = sum((d) => d.score.cost_bdt)
+  const proteinKg = sum((d) => d.score.total_protein_g) / 1000
+  const impactCard = institution && menu && (
     <Card tone="brand">
       <CardHeader
         icon={HeartPulse}
@@ -869,29 +694,16 @@ export function MealPlanner({
         )}
       />
       <div className="space-y-5">
-        {used.map((p) => {
-          const r = list[p]
-          const steps = r.score.items
-            .map((i) => FOOD_INFO[i.id])
-            .filter((f) => f?.prep_en)
-            .map((f) => tr(f!.prep_en!, f!.prep_bn!))
-          steps.push(
-            r.score.items.some((i) => i.id === 'wheat_atta')
-              ? tr(
-                  'Fry onion, garlic and spices in a little oil, add everything except the ruti, salt, and simmer until soft. Add any vegetables you have.',
-                  'অল্প তেলে পেঁয়াজ, রসুন ও মসলা ভেজে রুটি বাদে সব উপকরণ ও লবণ দিন, নরম হওয়া পর্যন্ত রান্না করুন। হাতে থাকা সবজিও দিন।'
-                )
-              : tr(
-                  'Fry onion, garlic and spices in a little oil, add everything with salt and water, and simmer until soft. Add any vegetables you have.',
-                  'অল্প তেলে পেঁয়াজ, রসুন ও মসলা ভেজে সব উপকরণ, লবণ ও পানি দিন, নরম হওয়া পর্যন্ত রান্না করুন। হাতে থাকা সবজিও দিন।'
-                )
-          )
+        {used.map(({ dish: r, times }) => {
           return (
-            <div key={p}>
+            <div key={r.id}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="font-semibold text-ink">{dishName(r, lang)}</h4>
+                <h4 className="font-semibold text-ink">
+                  {dishName(r, lang)}{' '}
+                  <span className="text-xs font-normal text-ink-3">{tr(`· ${times} ${plural(times, 'meal', 'meals')}`, `· ${n0(times)} বেলা`)}</span>
+                </h4>
                 <span className="text-xs text-ink-3">
-                  {r.score.items.map((i) => `${nameOf(i.id)} ${fmtQty(i.grams)}`).join(' · ')}
+                  {r.score.items.map((i) => foodAmount(i.id, i.grams, lang)).join(' · ')}
                 </span>
               </div>
               <div className="mt-1.5 rounded-lg bg-canvas px-3 py-2">{strip(mealNutrients(r.score), r.score.is_complete_protein)}</div>
@@ -932,14 +744,7 @@ export function MealPlanner({
                   </div>
                 )
               })()}
-              <ol className="mt-2 space-y-2">
-                {steps.map((s, i) => (
-                  <li key={i} className="flex gap-3">
-                    <NumberBadge n={i + 1} lang={lang} tone="soft" />
-                    <span className="text-sm leading-6 text-ink-2">{s}</span>
-                  </li>
-                ))}
-              </ol>
+              <CookSteps lang={lang} foods={r.score.items.map((i) => i.id)} />
             </div>
           )
         })}
@@ -947,24 +752,28 @@ export function MealPlanner({
     </Card>
   )
 
+  // Eggs are priced by the piece, as in the shop; the plan always keeps prices per kg.
+  const perUnit = (id: string) => (id === 'egg_farm' ? EGG_G / 1000 : 1)
+  const unit = (id: string) => (id === 'egg_farm' ? tr('egg', 'টি') : id === 'milk' ? tr('litre', 'লিটার') : tr('kg', 'কেজি'))
   const priceBox = (id: string) => (
     <span className="inline-flex items-center gap-1 text-ink-3">
       ৳
       <NumberInput
         min={1}
         max={100000}
-        aria-label={tr(`Price per kg of ${nameOf(id)}`, `${nameOf(id)}-এর কেজিপ্রতি দাম`)}
-        value={priceOf(id)}
+        aria-label={tr(`Price per ${unit(id)}: ${nameOf(id)}`, `${nameOf(id)}: প্রতি ${unit(id)} দাম`)}
+        value={Math.round(priceOf(id) * perUnit(id) * 100) / 100}
         onChange={(p) => {
           // An empty box goes back to the listed price.
           const { [id]: _old, ...rest } = plan.myPrices
-          update({ myPrices: p === undefined ? rest : { ...rest, [id]: p } })
+          update({ myPrices: p === undefined ? rest : { ...rest, [id]: p / perUnit(id) } })
         }}
         className={cx(
           'no-spin w-16 rounded-lg border px-2 py-1 text-right text-sm text-ink tabular-nums outline-none focus:border-brand',
           plan.myPrices[id] ? 'border-brand bg-brand-soft' : 'border-line-strong bg-canvas'
         )}
       />
+      <span className="w-9 text-left text-xs">/{unit(id)}</span>
     </span>
   )
 
@@ -996,13 +805,14 @@ export function MealPlanner({
               <th className={table.th}>{tr('Food', 'খাবার')}</th>
               <th className={cx(table.th, 'text-right')}>{tr('Buy', 'কিনুন')}</th>
               <th className={cx(table.th, 'no-print hidden text-right sm:table-cell')}>
-                {institution ? tr('Supplier price / kg', 'সরবরাহকারীর দাম / কেজি') : tr('Price / kg', 'দাম / কেজি')}
+                {institution ? tr('Supplier price', 'সরবরাহকারীর দাম') : tr('Price', 'দাম')}
               </th>
               <th className={cx(table.th, 'hidden text-right sm:table-cell')}>{tr('Cost', 'খরচ')}</th>
             </tr>
           </thead>
           <tbody className={table.body}>
-            {shopping.map(([id, v]) => {
+            {shopping.map((v) => {
+              const id = v.id
               const info = FOOD_INFO[id]
               const open = openRow === id
               const have = plan.pantry.includes(id)
@@ -1027,19 +837,24 @@ export function MealPlanner({
                       className="flex items-center gap-2.5 text-left"
                     >
                       <span className="text-lg leading-none" aria-hidden>
-                        {info?.emoji ?? (id === 'veg' ? '🥬' : '')}
+                        {info?.emoji ?? ''}
                       </span>
                       <span className="min-w-0">
                         <span className={cx('block text-sm font-medium text-ink', have && 'line-through')}>{nameOf(id)}</span>
+                        {!institution && (
+                          <span className="block text-xs text-ink-3">
+                            {v.meals ? tr(`for ${v.meals} ${plural(v.meals, 'meal', 'meals')}`, `${n0(v.meals)} বেলার জন্য`) : tr('every day', 'রোজ')}
+                          </span>
+                        )}
                         <span className="no-print block text-xs text-ink-3 tabular-nums sm:hidden">
-                          {tk(priceOf(id))}/{tr('kg', 'কেজি')}
+                          {shopPrice(id, priceOf(id), lang)}
                         </span>
                       </span>
                       <ChevronDown className={cx('no-print h-4 w-4 shrink-0 text-ink-3 transition', open && 'rotate-180')} />
                     </button>
                   </td>
                   <td className={cx(table.td, 'text-right text-sm font-semibold whitespace-nowrap tabular-nums')}>
-                    {qtyLabel(id, v.grams)}
+                    {qty(id, v.grams)}
                     <span className="block text-brand sm:hidden">{tk(rowCost[id] ?? v.cost)}</span>
                   </td>
                   <td className={cx(table.td, 'no-print hidden text-right sm:table-cell')}>{priceBox(id)}</td>
@@ -1051,9 +866,9 @@ export function MealPlanner({
                   <tr key={`${id}-info`} className="no-print">
                     <td colSpan={5} className="bg-canvas px-4 py-4">
                       <div className="mb-3 flex items-center gap-2 text-sm text-ink-2 sm:hidden">
-                        {tr('Your price per kg', 'আপনার কেজিপ্রতি দাম')} {priceBox(id)}
+                        {tr('Your price', 'আপনার দাম')} {priceBox(id)}
                       </div>
-                      {info && (
+                      {info?.what_en && (
                         <div className="max-w-2xl space-y-1.5 text-sm text-ink-2">
                           <p>{tr(info.what_en, info.what_bn)}</p>
                           <p>{tr(info.why_en, info.why_bn)}</p>
@@ -1067,27 +882,27 @@ export function MealPlanner({
                       {crowd[id] && (
                         <p className="mt-2 text-xs text-ink-3">
                           {tr(
-                            `Others paid about ${tk(crowd[id].median)}/kg recently (${n0(crowd[id].reports)} reports).`,
-                            `সম্প্রতি অন্যরা প্রায় ${tk(crowd[id].median)}/কেজি দিয়েছেন (${n0(crowd[id].reports)}টি তথ্য)।`
+                            `Others paid about ${shopPrice(id, crowd[id].median, lang)} recently (${n0(crowd[id].reports)} reports).`,
+                            `সম্প্রতি অন্যরা প্রায় ${shopPrice(id, crowd[id].median, lang)} দিয়েছেন (${n0(crowd[id].reports)}টি তথ্য)।`
                           )}
                         </p>
                       )}
-                      {id !== 'veg' && (
+                      {ingById[id] && (
                         <form
                           className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-2"
                           onSubmit={(e) => {
                             e.preventDefault()
                             const v = parseFloat(new FormData(e.currentTarget).get('price') as string)
-                            reportPrice(id, v)
+                            reportPrice(id, v / perUnit(id))
                           }}
                         >
                           {reported[id] ? (
                             <span className="text-brand">
-                              {tr(`Thanks — you reported ${tk(reported[id])}/kg.`, `ধন্যবাদ — আপনি ${tk(reported[id])}/কেজি জানিয়েছেন।`)}
+                              {tr(`Thanks! You reported ${shopPrice(id, reported[id], lang)}.`, `ধন্যবাদ! আপনি ${shopPrice(id, reported[id], lang)} জানিয়েছেন।`)}
                             </span>
                           ) : (
                             <>
-                              <span>{tr('What did you pay per kg?', 'কেজিপ্রতি কত দিয়েছেন?')}</span>
+                              <span>{tr(`What did you pay per ${unit(id)}?`, `প্রতি ${unit(id)} কত দিয়েছেন?`)}</span>
                               <input
                                 name="price"
                                 type="number"
@@ -1101,7 +916,7 @@ export function MealPlanner({
                           )}
                         </form>
                       )}
-                      {ingredients.some((i) => i.id === id) && (
+                      {id !== 'veg' && (
                       <button
                         type="button"
                         className={cx(btn.secondary, 'mt-3')}
@@ -1125,7 +940,6 @@ export function MealPlanner({
               <td className="no-print" />
               <td className={cx(table.td, 'text-sm font-semibold')}>{tr('Total', 'মোট')}</td>
               <td className={cx(table.td, 'text-right text-sm font-semibold whitespace-nowrap tabular-nums')}>
-                {fmtQty(totalGrams)}
                 <span className="block text-base text-brand sm:hidden">{tk(planCost)}</span>
               </td>
               <td className="no-print hidden sm:table-cell" />
@@ -1136,6 +950,8 @@ export function MealPlanner({
           </tfoot>
         </table>
       </div>
+      {plan.fromPhoto.length > 0 && <ItemTable lang={lang} ids={plan.fromPhoto} people={people} onRemove={(id) => update({ fromPhoto: plan.fromPhoto.filter((x) => x !== id) })} />}
+      <p className="mt-3 text-xs text-ink-3">{tr('Oil, onion, salt and spices are not counted here.', 'তেল, পেঁয়াজ, লবণ ও মসলা এই হিসাবে ধরা নেই।')}</p>
       {meta?.updated && (
         <p className={cx('mt-3 text-xs', meta.stale ? 'text-warn-ink' : 'text-ink-3')}>
           {tr(
@@ -1164,7 +980,7 @@ export function MealPlanner({
   )
 
   const allergensIn = Array.from(
-    new Set(used.flatMap((p) => (list[p]?.score.allergens_present ?? []).filter((a) => a && a !== 'none')))
+    new Set(used.flatMap((u) => u.dish.score.allergens_present.filter((a) => a && a !== 'none')))
   )
 
   const printPlan = () => {
@@ -1206,7 +1022,7 @@ export function MealPlanner({
           </p>
         </Card>
       )}
-      {!busy && recipes && recipes.length === 0 && (
+      {!busy && !error && dishes && ingredients.length > 0 && !menu && (
         <Card tone="warn">
           <p className="flex items-start gap-3 text-sm text-warn-ink">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
@@ -1226,7 +1042,7 @@ export function MealPlanner({
         <Skeleton className="h-36" />
         <Skeleton className="h-64" />
       </div>
-    ) : list.length ? (
+    ) : menu ? (
       <div className={cx('space-y-6 transition-opacity', busy && 'opacity-60')}>
         {showPlan && moneyCheck}
         {showPlan && weekCard}
@@ -1238,10 +1054,11 @@ export function MealPlanner({
           <p className="text-xs text-ink-3">
             <Badge tone="warn">
               {tr('Contains', 'রয়েছে')}:{' '}
-              {allergensIn.map((a) => ALLERGEN_OPTIONS.find((x) => x.id === a)?.[lang] ?? a).join(', ')}
+              {allergensIn.map((a) => HOUSEHOLD_ALLERGENS.find((x) => x.id === a)?.[lang] ?? a).join(', ')}
             </Badge>
           </p>
         )}
+        {view === 'plan' && onNavigate && <ReviewCard lang={lang} plan={plan} onOpen={() => onNavigate('review')} />}
         {view === 'plan' && onNavigate && (
           <div className="flex justify-end">
             <button type="button" className={btn.primary} onClick={() => onNavigate('shopping')}>
@@ -1268,18 +1085,13 @@ export function MealPlanner({
               </button>
             )}
           </p>
-          <button type="button" onClick={printPlan} className={btn.secondary} disabled={!list.length}>
+          <button type="button" onClick={printPlan} className={btn.secondary} disabled={!menu}>
             <Printer className="h-3.5 w-3.5" />
             {tr('Print list', 'তালিকা প্রিন্ট')}
           </button>
         </div>
         {status}
         <div className="print-area">
-          {printHeader && (
-          <div className="mb-4 hidden border-b border-line pb-2 text-sm text-ink-2 print:block">
-            {printHeader} · {new Date().toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB')}
-          </div>
-        )}
           {results}
         </div>
       </div>
@@ -1293,7 +1105,7 @@ export function MealPlanner({
         {budgetCard}
       </div>
       <div className="space-y-6 lg:col-span-7 xl:col-span-8">
-        {expert && (
+        {institution && (
           <div className="no-print flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-ink-2">
               {tr(
@@ -1301,7 +1113,7 @@ export function MealPlanner({
                 `দৈনিক চাহিদা ${n0(householdNeed(members, plan.condition))} গ্রাম · জনপ্রতি এক বেলায় ${n0(protein)} গ্রাম`
               )}
             </p>
-            <button type="button" onClick={printPlan} className={btn.secondary} disabled={!list.length}>
+            <button type="button" onClick={printPlan} className={btn.secondary} disabled={!menu}>
               <Printer className="h-3.5 w-3.5" />
               {tr('Export plan', 'পরিকল্পনা এক্সপোর্ট')}
             </button>
@@ -1309,16 +1121,11 @@ export function MealPlanner({
         )}
         {status}
         <div className="print-area">
-          {printHeader && (
-          <div className="mb-4 hidden border-b border-line pb-2 text-sm text-ink-2 print:block">
-            {printHeader} · {new Date().toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB')}
-          </div>
-        )}
           {results}
         </div>
       </div>
       {/* Mobile: total always in reach */}
-      {list.length > 0 && (
+      {menu && (
         <div
           className={cx(
             'no-print fixed inset-x-0 z-20 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur lg:hidden',

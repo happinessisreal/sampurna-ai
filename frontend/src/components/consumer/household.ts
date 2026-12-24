@@ -24,11 +24,18 @@ export interface Plan {
   avoidAllergens: string[]
   excludeIds: string[]
   myPrices: Record<string, number>
-  /** Add rice and vegetables so each day is a whole meal, not just the protein dish. */
+  /** Add rice (or ruti) and vegetables so each day is a whole meal, not just the protein dish. */
   fullMeal: boolean
-  /** Eggs / fish per person per week (optional animal foods). */
-  eggsPerWeek: number
-  fishPerWeek: number
+  /** Meals a week with fish, egg or chicken. null = as many as the budget allows. */
+  fishMeals: number | null
+  eggMeals: number | null
+  chickenMeals: number | null
+  /** Meals changed by hand: "day-meal" (from 0) to a dish id. */
+  swaps: Record<string, string>
+  /** Foods eaten every day beside the meals, grams per person: chosen by a nutritionist. */
+  daily: Record<string, number>
+  /** Foods to buy that came from a photo report (tracker food ids). */
+  fromPhoto: string[]
   /** Foods already at home: left off the shopping list. */
   pantry: string[]
   /** Nutritionist: health condition of the client (first person). */
@@ -90,8 +97,8 @@ export function proteinPerMeal(plan: Plan) {
   const need = householdNeed(members, plan.condition) / people
   let perMeal = (need * PLAN_SHARE) / meals
   if (plan.condition === 'kidney') {
-    // Here the figure is a limit, not a goal: rice, vegetables, eggs and fish count towards it too.
-    perMeal = Math.min(perMeal, (need * KIDNEY_SHARE - extrasProteinPerDay(plan)) / meals - sideProteinPerMeal(plan))
+    // Here the figure is a limit, not a goal: the rice and vegetables count towards it too.
+    perMeal = Math.min(perMeal, (need * KIDNEY_SHARE) / meals - sideProteinPerMeal(plan))
   }
   return Math.min(40, Math.max(5, Math.round(perMeal)))
 }
@@ -100,8 +107,6 @@ export function proteinPerMeal(plan: Plan) {
 const KIDNEY_SHARE = 0.9
 /** Protein (g) in the rice and vegetables of one meal; rice has 7.1 g per 100 g. */
 const sideProteinPerMeal = (plan: Plan) => (plan.fullMeal ? (SIDE_RICE_G * 7.1 + SIDE_VEG_G * VEG.protein) / 100 : 0)
-/** Protein (g) a day from eggs (12.6 g per 100 g) and fish (about 17.5 g per 100 g). */
-const extrasProteinPerDay = (plan: Plan) => (plan.eggsPerWeek * EGG_G * 0.126 + plan.fishPerWeek * FISH_G * 0.175) / 7
 
 /** Percent of the daily need that the planned dishes really give (portions have a smallest and largest size). */
 export function planSharePct(plan: Plan) {
@@ -128,16 +133,65 @@ export const DEFAULT_PLAN: Plan = {
   excludeIds: [],
   myPrices: {},
   fullMeal: true,
-  eggsPerWeek: 0,
-  fishPerWeek: 0,
+  fishMeals: null,
+  eggMeals: null,
+  chickenMeals: null,
+  swaps: {},
+  daily: {},
+  fromPhoto: [],
   pantry: [],
   condition: 'none',
+}
+
+const between = (v: unknown, lo: number, hi: number, otherwise: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : otherwise
+const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const mapOf = <T>(v: unknown, ok: (x: unknown) => boolean) =>
+  Object.fromEntries(Object.entries(v && typeof v === 'object' ? v : {}).filter(([, x]) => ok(x))) as Record<string, T>
+const isAmount = (x: unknown) => typeof x === 'number' && x > 0 && x < 1e6
+
+/** A saved, shared or sent-in plan: brought up to date with today's fields, with anything unusable left out. */
+export function readPlan(raw: unknown): Plan {
+  const { eggsPerWeek, fishPerWeek, ...p } = (raw && typeof raw === 'object' ? raw : {}) as Partial<Plan> & { eggsPerWeek?: number; fishPerWeek?: number }
+  const members = (Array.isArray(p.members) ? p.members : [])
+    .filter((m) => m && KINDS.some((k) => k.kind === m.kind))
+    .slice(0, 50)
+    .map((m) => ({ kind: m.kind, ...(typeof m.kg === 'number' ? { kg: m.kg } : {}), ...(typeof m.name === 'string' ? { name: m.name.slice(0, 80) } : {}) }))
+  const meals = (v: unknown) => (typeof v === 'number' ? Math.round(between(v, 0, 21, 0)) : null)
+  const plan: Plan = {
+    ...DEFAULT_PLAN,
+    // Older plans counted eggs and fish beside the menu, and 0 was only the default: let the budget decide.
+    ...(eggsPerWeek ? { eggMeals: eggsPerWeek } : {}),
+    ...(fishPerWeek ? { fishMeals: fishPerWeek } : {}),
+    ...p,
+  }
+  const { counts, ...rest } = plan
+  return {
+    ...rest,
+    ...(counts && typeof counts === 'object' ? { counts: mapOf<number>(counts, isAmount) } : {}),
+    members: members.length ? members : DEFAULT_PLAN.members,
+    days: Math.round(between(plan.days, 1, 60, 7)),
+    mealsPerDay: Math.round(between(plan.mealsPerDay, 1, 3, 2)),
+    budget: between(plan.budget, 0, 1e8, DEFAULT_PLAN.budget),
+    priceTier: plan.priceTier === 'tcb_subsidized' ? 'tcb_subsidized' : 'open_market',
+    avoidAllergens: strings(plan.avoidAllergens),
+    excludeIds: strings(plan.excludeIds),
+    pantry: strings(plan.pantry),
+    fromPhoto: strings(plan.fromPhoto),
+    myPrices: mapOf(plan.myPrices, isAmount),
+    daily: mapOf(plan.daily, isAmount),
+    swaps: mapOf(plan.swaps, (x) => typeof x === 'string'),
+    fishMeals: meals(plan.fishMeals),
+    eggMeals: meals(plan.eggMeals),
+    chickenMeals: meals(plan.chickenMeals),
+    condition: CONDITIONS.some((c) => c.id === plan.condition) ? plan.condition : 'none',
+  }
 }
 
 export function loadPlan(key: string): Plan {
   try {
     const raw = localStorage.getItem(key)
-    if (raw) return { ...DEFAULT_PLAN, ...(JSON.parse(raw) as Partial<Plan>) }
+    if (raw) return readPlan(JSON.parse(raw))
     // One-time migration from the earlier "number of people" planner.
     const old = localStorage.getItem('sampurna.homePlan.v2')
     if (old && key === CONSUMER_KEY) {
@@ -234,8 +288,12 @@ export const SIDE_RICE_G = 75
 export const SIDE_VEG_G = 100
 /** Mixed seasonal vegetables per 100 g (INFS Bangladesh food table averages) and a typical Dhaka price. */
 export const VEG = { protein: 2, carbs: 7, fat: 0.2, fibre: 2.5, iron: 0.8, zinc: 0.3, priceKg: 50 }
+/** Fruit and milk added when the budget allows: per 100 g of banana and whole milk (USDA), our estimate of Dhaka prices. */
+export const FRUIT = { protein: 1.09, carbs: 22.8, fat: 0.33, fibre: 2.6, iron: 0.26, zinc: 0.15, priceKg: 100 }
+export const MILK = { protein: 3.15, carbs: 4.78, fat: 3.27, fibre: 0, iron: 0.03, zinc: 0.37, priceKg: 100 }
+export const FRUIT_G = 100
+export const MILK_G = 200
 export const EGG_G = 50
-export const FISH_G = 60
 
 export interface Nutrients {
   grams: number

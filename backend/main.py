@@ -12,6 +12,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.agent.food_scan import read_image
+from backend.agent.food_scan import router as scan_router
 from backend.agent.llm_client import get_foundry_status
 from backend.agent.orchestrator import (
     FormulateAgentRequest,
@@ -209,6 +211,7 @@ def papers(q: str | None = None, top_k: int = 4) -> dict[str, Any]:
 
 class AdvisorIn(BaseModel):
     question: str = Field(min_length=3, max_length=500)
+    image: str | None = Field(default=None, max_length=4_000_000, description="Optional picture as a data URL")
 
 
 @app.post("/api/advisor")
@@ -216,7 +219,7 @@ def advisor(body: AdvisorIn) -> dict[str, Any]:
     """Pydantic AI protein-advisor agent that calls Sampurna's planning, price and knowledge-graph tools."""
     from backend.agent.advisor_agent import ask_advisor
 
-    return ask_advisor(body.question)
+    return ask_advisor(body.question.strip(), read_image(body.image) if body.image else None)
 
 
 @app.get("/api/knowledge-graph")
@@ -359,6 +362,7 @@ from backend.combos import router as combos_router  # noqa: E402
 from backend.dishes import router as dishes_router  # noqa: E402
 from backend.community import router as community_router  # noqa: E402
 
+app.include_router(scan_router)
 app.include_router(community_router)
 app.include_router(combos_router)
 app.include_router(dishes_router)

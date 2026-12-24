@@ -196,7 +196,7 @@ export function HomeDashboard({
       </section>
 
       {/* Professionals: same engine */}
-      <section>
+      <section id="professionals" className="scroll-mt-24">
         <h2 className="text-lg font-semibold text-ink">{tr('For professionals', 'পেশাদারদের জন্য')}</h2>
         <p className="mt-1 mb-3 text-sm text-ink-3">
           {tr(
@@ -207,9 +207,9 @@ export function HomeDashboard({
         <div className="grid gap-3 md:grid-cols-3">
           {(
             [
-              ['nutri', 'client', Stethoscope, tr('Nutritionists', 'পুষ্টিবিদ'), tr('Exact needs by weight and health condition, client plans you can print.', 'ওজন ও স্বাস্থ্য অবস্থা অনুযায়ী সঠিক চাহিদা, প্রিন্টযোগ্য ক্লায়েন্ট পরিকল্পনা।')],
-              ['biz', 'canteen', Building2, tr('Canteens & schools', 'ক্যান্টিন ও স্কুল'), tr('Menus for hundreds of people, purchase orders and impact figures.', 'শত শত মানুষের মেনু, ক্রয় আদেশ ও প্রভাবের হিসাব।')],
-              ['biz', 'product', FlaskConical, tr('Food makers', 'খাদ্য প্রস্তুতকারক'), tr('Design affordable plant-protein products: recipe, cost, taste and scale-up.', 'সাশ্রয়ী উদ্ভিজ্জ-প্রোটিন পণ্য তৈরি: রেসিপি, খরচ, স্বাদ ও উৎপাদন।')],
+              ['nutri', 'client', Stethoscope, tr('Nutritionists', 'পুষ্টিবিদ'), tr('Check the diet chart the app made for a client, change it and approve it.', 'ক্লায়েন্টের জন্য অ্যাপের বানানো খাদ্যতালিকা যাচাই, বদল ও অনুমোদন করুন।')],
+              ['canteen', 'canteen', Building2, tr('Canteens & schools', 'ক্যান্টিন ও স্কুল'), tr('Menus for hundreds of people, purchase orders and impact figures.', 'শত শত মানুষের মেনু, ক্রয় আদেশ ও প্রভাবের হিসাব।')],
+              ['maker', 'product', FlaskConical, tr('Food makers', 'খাদ্য প্রস্তুতকারক'), tr('Design affordable plant-protein products: recipe, cost, taste and scale-up.', 'সাশ্রয়ী উদ্ভিজ্জ-প্রোটিন পণ্য তৈরি: রেসিপি, খরচ, স্বাদ ও উৎপাদন।')],
             ] as const
           ).map(([aud, sec, Icon, title, sub]) => (
             <button

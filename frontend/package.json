@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/nutrition.test.mjs",
+    "test": "node --test tests/nutrition.test.mjs tests/weekMenu.test.mjs tests/chart.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

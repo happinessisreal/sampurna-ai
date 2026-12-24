@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react'
-import { CheckCircle2, Loader2, Send, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { api, type AdvisorResponse } from '../../api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { CheckCircle2, ImagePlus, Loader2, Send, ShieldCheck, TriangleAlert, X } from 'lucide-react'
+import { api, type AdvisorResponse, type ScanResult } from '../../api'
 import { num, taka } from '../../fmt'
 import type { Lang, Section } from '../../types'
 import { Badge, Card, Chip, btn, cx, inputCls } from '../ui'
+import { PhotoReport } from './PhotoReport'
+import { pictureIn, shrinkPicture } from './picture'
 
 const EXAMPLES: Array<{ en: string; bn: string }> = [
   { en: 'We are 5 people with 1200 taka a week. What should we eat?', bn: 'আমরা ৫ জন, সপ্তাহে ১২০০ টাকা। কী খাব?' },
@@ -18,18 +20,51 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState<AdvisorResponse | null>(null)
   const [error, setError] = useState(false)
+  const [picture, setPicture] = useState<string | null>(null)
+  const [pictureError, setPictureError] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [scan, setScan] = useState<ScanResult | null>(null)
+  const [scanFailed, setScanFailed] = useState(false)
+  const chooser = useRef<HTMLInputElement>(null)
+
+  const addPicture = async (file: Blob) => {
+    setPictureError(false)
+    try {
+      setPicture(await shrinkPicture(file))
+    } catch {
+      setPictureError(true)
+    }
+  }
+  // Ctrl+V works anywhere on the page, not only inside the box.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const file = pictureIn(e.clipboardData)
+      if (!file) return
+      e.preventDefault()
+      addPicture(file)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
 
   const ask = async (question: string) => {
-    if (question.trim().length < 3) return
+    const text = question.trim()
+    if (busy || (text.length < 3 && !picture)) return
     setBusy(true)
     setError(false)
-    try {
-      setRes(await api.advisor(question.trim()))
-    } catch {
-      setError(true)
-    } finally {
-      setBusy(false)
-    }
+    setScanFailed(false)
+    setRes(null)
+    setScan(null)
+    // A picture alone gives the photo report; with a question, the answer comes as well.
+    const [report, answer] = await Promise.allSettled([
+      picture ? api.scan(picture) : null,
+      text.length >= 3 ? api.advisor(text, picture ?? undefined) : null,
+    ])
+    if (report.status === 'fulfilled') setScan(report.value)
+    else setScanFailed(true)
+    if (answer.status === 'fulfilled') setRes(answer.value)
+    else setError(true)
+    setBusy(false)
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -42,7 +77,20 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <Card>
-        <form onSubmit={submit}>
+        <form
+          onSubmit={submit}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragging(false)
+            const file = pictureIn(e.dataTransfer)
+            if (file) addPicture(file)
+          }}
+        >
           <label htmlFor="ask" className="mb-2 block text-sm font-medium text-ink-2">
             {tr('Your question', 'আপনার প্রশ্ন')}
           </label>
@@ -53,8 +101,47 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={tr(EXAMPLES[0].en, EXAMPLES[0].bn)}
-            className={cx(inputCls, 'w-full text-base')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) ask(q)
+            }}
+            className={cx(inputCls, 'w-full text-base', dragging && 'border-brand bg-brand-soft')}
           />
+          <input
+            ref={chooser}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) addPicture(file)
+              e.target.value = ''
+            }}
+          />
+          <div className="mt-2 flex items-center gap-3">
+            {picture && (
+              <span className="relative">
+                <img src={picture} alt={tr('Your picture', 'আপনার ছবি')} className="h-20 w-20 rounded-xl border border-line-strong object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPicture(null)}
+                  aria-label={tr('Remove picture', 'ছবি বাদ দিন')}
+                  className="absolute -top-2 -right-2 flex h-6 w-6 items-center justify-center rounded-full border border-line-strong bg-surface text-ink-2 hover:text-danger"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </span>
+            )}
+            <button type="button" className={cx(btn.secondary, 'h-10')} onClick={() => chooser.current?.click()}>
+              <ImagePlus className="h-4 w-4" />
+              {picture ? tr('Change picture', 'ছবি বদলান') : tr('Add a picture', 'ছবি দিন')}
+            </button>
+            <span className="text-xs text-ink-3">
+              {picture
+                ? tr('Press Ask for a nutrition report. You can add a question too.', '“জিজ্ঞেস করুন” চাপলে পুষ্টির রিপোর্ট পাবেন। সাথে প্রশ্নও লিখতে পারেন।')
+                : tr('Paste (Ctrl+V), drop or take a photo of food, groceries or a menu.', 'খাবার, বাজার বা মেনুর ছবি পেস্ট করুন (Ctrl+V), টেনে আনুন বা তুলুন।')}
+            </span>
+          </div>
+          {pictureError && <p className="mt-2 text-sm text-warn-ink">{tr('This file could not be opened as a picture.', 'ফাইলটি ছবি হিসেবে খোলা যায়নি।')}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {EXAMPLES.map((ex) => (
               <Chip
@@ -70,7 +157,7 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
             ))}
           </div>
           <div className="mt-4 flex justify-end">
-            <button type="submit" className={cx(btn.primary, 'h-12 px-6 text-base')} disabled={busy || q.trim().length < 3}>
+            <button type="submit" className={cx(btn.primary, 'h-12 px-6 text-base')} disabled={busy || (q.trim().length < 3 && !picture)}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               {busy ? tr('Thinking…', 'ভাবছে…') : tr('Ask', 'জিজ্ঞেস করুন')}
             </button>
@@ -82,6 +169,23 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
         <p className="text-center text-sm text-ink-3">
           {tr('This can take up to a minute — the advisor is checking prices and plans.', 'এক মিনিট পর্যন্ত লাগতে পারে — পরামর্শক দাম ও পরিকল্পনা যাচাই করছে।')}
         </p>
+      )}
+      {scanFailed && !busy && (
+        <Card tone="warn">
+          <p className="text-sm text-warn-ink">
+            {tr('The photo could not be read right now. Try again, or pick the foods yourself.', 'ছবিটি এখন পড়া যাচ্ছে না। আবার চেষ্টা করুন, অথবা খাবারগুলো নিজে বাছুন।')}{' '}
+            <button
+              type="button"
+              className={btn.link}
+              onClick={() => {
+                setScanFailed(false)
+                setScan({ kind: 'ingredients', items: [] })
+              }}
+            >
+              {tr('Pick foods myself', 'নিজে বাছব')}
+            </button>
+          </p>
+        </Card>
       )}
       {error && (
         <Card tone="warn">
@@ -149,6 +253,7 @@ export function AskAdvisor({ lang, onNavigate }: { lang: Lang; onNavigate: (s: S
           </div>
         </Card>
       )}
+      {scan && !busy && <PhotoReport key={JSON.stringify(scan)} lang={lang} scan={scan} onNavigate={onNavigate} />}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,7 +17,7 @@ import {
 import { pilot } from '../../api'
 import { num, plural, taka } from '../../fmt'
 import { foodName } from '../../foods'
-import { ALLERGEN_OPTIONS } from '../../i18n'
+import { HOUSEHOLD_ALLERGENS } from '../../i18n'
 import type { Ingredient, Lang, Section } from '../../types'
 import { ProteinAdvisor } from '../consumer/ProteinAdvisor'
 import {
@@ -34,14 +34,15 @@ import {
   periodBn,
   periodEn,
   planSharePct,
-  proteinPerMeal,
+  readPlan,
   savePlanAndAdvisor,
   toWeek,
   type AdvisorState,
   type MemberKind,
   type Plan,
 } from '../consumer/household'
-import { dishName, cheapestPlanCost, fetchRecipes, type Recipe } from '../consumer/planMath'
+import { AnimalPicker, WeekGrid, menuHighlights } from '../consumer/MenuParts'
+import { dishName, useMenu } from '../consumer/planMath'
 import { Badge, Card, Chip, NumberInput, Segmented, Skeleton, btn, cx } from '../ui'
 
 const STEPS = 4
@@ -60,7 +61,7 @@ interface Draft {
 function loadDraft(): Draft | null {
   try {
     const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null') as Draft | null
-    return d && d.step > 0 && d.step < STEPS && d.plan?.members?.length ? { ...d, plan: { ...DEFAULT_PLAN, ...d.plan } } : null
+    return d && d.step > 0 && d.step < STEPS && d.plan?.members?.length ? { ...d, plan: readPlan(d.plan) } : null
   } catch {
     return null
   }
@@ -354,7 +355,7 @@ export function AdvisorWizard({
             {question(tr('Anything to leave out or add?', 'কিছু বাদ দেবেন বা যোগ করবেন?'), tr('Skip this if nothing applies.', 'প্রযোজ্য না হলে সরাসরি এগিয়ে যান।'))}
             <div className="mb-2 text-sm font-medium text-ink-2">{tr('Allergies — tap to avoid', 'অ্যালার্জি — বাদ দিতে চাপুন')}</div>
             <div className="flex flex-wrap gap-2">
-              {ALLERGEN_OPTIONS.map((a) => {
+              {HOUSEHOLD_ALLERGENS.map((a) => {
                 const on = plan.avoidAllergens.includes(a.id)
                 return (
                   <Chip
@@ -386,25 +387,8 @@ export function AdvisorWizard({
                 </div>
               </div>
             )}
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <div>
-                <div className="mb-2 text-sm font-medium text-ink-2">{tr('Eggs a week, per person', 'জনপ্রতি সপ্তাহে কয়টি ডিম?')}</div>
-                <Segmented
-                  size="lg"
-                  value={String(plan.eggsPerWeek)}
-                  options={[0, 2, 4, 7].map((v) => [String(v), n0(v)] as const)}
-                  onChange={(v) => update({ eggsPerWeek: Number(v) })}
-                />
-              </div>
-              <div>
-                <div className="mb-2 text-sm font-medium text-ink-2">{tr('Fish meals a week, per person', 'জনপ্রতি সপ্তাহে কয় বেলা মাছ?')}</div>
-                <Segmented
-                  size="lg"
-                  value={String(plan.fishPerWeek)}
-                  options={[0, 1, 2, 3].map((v) => [String(v), n0(v)] as const)}
-                  onChange={(v) => update({ fishPerWeek: Number(v) })}
-                />
-              </div>
+            <div className="mt-6">
+              <AnimalPicker lang={lang} plan={plan} onChange={update} />
             </div>
             {nav(nextBtn(tr('See my advice', 'পরামর্শ দেখুন'), finish))}
           </>
@@ -470,41 +454,13 @@ function AdvisorResult({
   const tr = (en: string, bn: string) => (lang === 'bn' ? bn : en)
   const n0 = (v: number, d = 0) => num(v, lang, d)
   const tk = (v: number, d = 0) => taka(v, lang, d)
-  const [recipes, setRecipes] = useState<Recipe[] | null>(null)
-  const [error, setError] = useState(false)
-  const protein = proteinPerMeal(plan)
-
-  useEffect(() => {
-    let live = true
-    setRecipes(null)
-    fetchRecipes(plan, protein)
-      .then((r) => live && (setRecipes(r), setError(false)))
-      .catch(() => live && setError(true))
-    return () => {
-      live = false
-    }
-  }, [plan, protein])
-
-  const ingById = useMemo(
-    () => Object.fromEntries([...ingredients, ...baselines].map((i) => [i.id, i])),
-    [ingredients, baselines]
-  )
+  const { dishes, menu, foods: ingById, error } = useMenu(plan, ingredients, baselines)
   const nameOf = (id: string) => foodName(id, lang, ingById[id]?.name ?? id)
   const need = householdNeed(plan.members)
   const people = plan.members.length
-  const cost = recipes ? cheapestPlanCost(plan, recipes, ingById) : null
-  const enough = cost ? cost.total <= plan.budget + 0.5 : false
-  const best = recipes?.[0]
-  // What the cost includes besides the protein dish.
-  const sides = [
-    plan.fullMeal && ['rice', 'ভাত'],
-    plan.fullMeal && ['vegetables', 'সবজি'],
-    plan.eggsPerWeek > 0 && ['eggs', 'ডিম'],
-    plan.fishPerWeek > 0 && ['fish', 'মাছ'],
-  ].filter((x): x is string[] => Boolean(x))
-  const withEn = sides.length ? ` (with ${new Intl.ListFormat('en-GB').format(sides.map((s) => s[0]))})` : ''
-  const withBn = sides.length ? ` (${sides.map((s) => s[1]).join(', ')}সহ)` : ''
-
+  const enough = menu ? menu.cost <= plan.budget + 0.5 : false
+  const best = dishes?.[0]
+  const others = dishes?.slice(1, 4) ?? []
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       {/* Receipt header */}
@@ -582,8 +538,60 @@ function AdvisorResult({
         </p>
       )}
 
-      {/* 2. Cheapest complete-protein dish */}
-      {!recipes && !error ? (
+      {/* 2. What the money buys */}
+      {menu && (
+        <Card>
+          <div className={cx('flex items-start gap-3 rounded-xl p-4', enough ? 'bg-brand-soft' : 'bg-danger-soft')}>
+            {enough ? (
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-brand" />
+            ) : (
+              <TriangleAlert className="mt-0.5 h-6 w-6 shrink-0 text-danger" />
+            )}
+            <div>
+              <div className={cx('text-lg font-semibold', enough ? 'text-brand' : 'text-danger-ink')}>
+                {enough ? tr('Your budget is enough', 'আপনার বাজেটে হবে') : tr('Your budget is a little short', 'বাজেট একটু কম')}
+              </div>
+              <p className="mt-0.5 text-sm text-ink-2">
+                {tr(
+                  `The menu below costs ${tk(menu.cost)} ${periodEn(plan.days)}. You have ${tk(plan.budget)}.`,
+                  `নিচের মেনুতে ${periodBn(plan.days)} ${tk(menu.cost)} লাগবে। আপনার আছে ${tk(plan.budget)}।`
+                )}{' '}
+                {menu.cost > menu.minCost + 10 &&
+                  tr(`The simplest plan with complete protein costs ${tk(menu.minCost)}.`, `সম্পূর্ণ প্রোটিনের সবচেয়ে সাদামাটা মেনুতে লাগে ${tk(menu.minCost)}।`)}
+              </p>
+              {!enough && (
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                  {plan.priceTier === 'open_market' && (
+                    <button type="button" className={btn.link} onClick={() => onUpdate({ priceTier: 'tcb_subsidized' })}>
+                      {tr('Use TCB prices', 'TCB দাম ধরুন')}
+                    </button>
+                  )}
+                  {plan.mealsPerDay > 1 && (
+                    <button type="button" className={btn.link} onClick={() => onUpdate({ mealsPerDay: plan.mealsPerDay - 1 })}>
+                      {tr('One protein dish fewer a day', 'দিনে এক বেলা কম')}
+                    </button>
+                  )}
+                  <button type="button" className={btn.link} onClick={() => onUpdate({ budget: Math.ceil(menu.cost / 50) * 50 })}>
+                    {tr(`Set budget to ${tk(Math.ceil(menu.cost / 50) * 50)}`, `বাজেট ${tk(Math.ceil(menu.cost / 50) * 50)} করুন`)}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-ink-3">
+            {tr(`About ${tk(menu.cost / plan.days / people, 2)} per person per day.`, `জনপ্রতি দিনে প্রায় ${tk(menu.cost / plan.days / people, 2)}।`)}
+          </p>
+          <div className="mt-5 mb-4 flex flex-wrap gap-2">
+            {menuHighlights(menu, lang).map((x) => (
+              <Badge key={x}>{x}</Badge>
+            ))}
+          </div>
+          <WeekGrid lang={lang} week={menu.week} />
+        </Card>
+      )}
+
+      {/* 3. Cheapest complete-protein dish */}
+      {!dishes && !error ? (
         <Skeleton className="h-48" />
       ) : best ? (
         <Card>
@@ -615,11 +623,11 @@ function AdvisorResult({
               )}
             </p>
           )}
-          {recipes && recipes.length > 1 && (
+          {others.length > 0 && (
             <div className="mt-4 border-t border-line pt-3">
               <div className="mb-1.5 text-xs font-medium text-ink-3">{tr('Other dishes for variety', 'বৈচিত্র্যের জন্য আরও পদ')}</div>
               <ul className="space-y-1 text-sm">
-                {recipes.slice(1).map((r) => (
+                {others.map((r) => (
                   <li key={r.id} className="flex justify-between text-ink-2">
                     <span>{dishName(r, lang)}</span>
                     <span className="tabular-nums">{tk(r.score.cost_bdt, 2)}</span>
@@ -630,7 +638,7 @@ function AdvisorResult({
           )}
         </Card>
       ) : (
-        recipes && (
+        dishes && (
           <Card tone="warn">
             <p className="flex items-start gap-3 text-sm text-warn-ink">
               <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0" />
@@ -641,53 +649,6 @@ function AdvisorResult({
             </p>
           </Card>
         )
-      )}
-
-      {/* 3. Money check */}
-      {cost && (
-        <Card>
-          <div className={cx('flex items-start gap-3 rounded-xl p-4', enough ? 'bg-brand-soft' : 'bg-danger-soft')}>
-            {enough ? (
-              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-brand" />
-            ) : (
-              <TriangleAlert className="mt-0.5 h-6 w-6 shrink-0 text-danger" />
-            )}
-            <div>
-              <div className={cx('text-lg font-semibold', enough ? 'text-brand' : 'text-danger-ink')}>
-                {enough ? tr('Your budget is enough', 'আপনার বাজেটে হবে') : tr('Your budget is a little short', 'বাজেট একটু কম')}
-              </div>
-              <p className="mt-0.5 text-sm text-ink-2">
-                {tr(
-                  `Eating well costs at least ${tk(cost.total)} ${periodEn(plan.days)}${withEn}. You have ${tk(plan.budget)}.`,
-                  `স্বাস্থ্যকর খাবারে ${periodBn(plan.days)} কমপক্ষে ${tk(cost.total)} লাগবে${withBn}। আপনার আছে ${tk(plan.budget)}।`
-                )}{' '}
-                {enough &&
-                  plan.budget - cost.total > 1 &&
-                  tr(`The ${tk(plan.budget - cost.total)} left adds variety.`, `বাকি ${tk(plan.budget - cost.total)} দিয়ে পদে বৈচিত্র্য আসবে।`)}
-              </p>
-              {!enough && (
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                  {plan.priceTier === 'open_market' && (
-                    <button type="button" className={btn.link} onClick={() => onUpdate({ priceTier: 'tcb_subsidized' })}>
-                      {tr('Use TCB prices', 'TCB দাম ধরুন')}
-                    </button>
-                  )}
-                  {plan.mealsPerDay > 1 && (
-                    <button type="button" className={btn.link} onClick={() => onUpdate({ mealsPerDay: plan.mealsPerDay - 1 })}>
-                      {tr('One protein dish fewer a day', 'দিনে এক বেলা কম')}
-                    </button>
-                  )}
-                  <button type="button" className={btn.link} onClick={() => onUpdate({ budget: Math.ceil(cost.total / 50) * 50 })}>
-                    {tr(`Set budget to ${tk(Math.ceil(cost.total / 50) * 50)}`, `বাজেট ${tk(Math.ceil(cost.total / 50) * 50)} করুন`)}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          <p className="mt-3 text-xs text-ink-3">
-            {tr(`About ${tk(cost.perPersonPerDay, 2)} per person per day.`, `জনপ্রতি দিনে প্রায় ${tk(cost.perPersonPerDay, 2)}।`)}
-          </p>
-        </Card>
       )}
 
       {/* 4. Next steps */}

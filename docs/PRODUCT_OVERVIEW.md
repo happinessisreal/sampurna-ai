@@ -4,7 +4,7 @@
 - **Name:** Sampurna AI (*সম্পূর্ণা AI*, "complete").
 - **Promise:** *Making complete, affordable nutrition accessible through science and AI.*
 - **Primary product:** a Bangla-first **Protein Advisor** for families and students in Bangladesh. It answers: *How much protein does my family need? What is the cheapest way to get it from local food? What do I buy this week?*
-- **Same engine, professional tools:** nutritionists (client plans), canteens and schools (menus for hundreds), and food makers (an AI formulation lab for affordable plant-protein products).
+- **Same engine, professional tools:** nutritionists (check and approve a client's chart), canteens and schools (menus for hundreds), and food makers (an AI formulation lab for affordable plant-protein products).
 
 ## 2. Problem
 Quality protein is expensive: 20 g of protein costs ৳32 from chicken, ৳40 from eggs and ৳73 from beef. Families fill up on rice and dal, and each of those is incomplete on its own. The result is widespread stunting and anaemia. The fix is not only "eat more meat": the right *combinations* of cheap local foods (rice + dal, atta + chola, a handful of soya) give good-to-complete protein for about ৳7–15 per serving. People simply do not know which ones, in what amounts, or what it will cost.
@@ -15,14 +15,16 @@ Quality protein is expensive: 20 g of protein costs ৳32 from chicken, ৳40 fr
 |---|---|---|
 | Family (main user) | Feed everyone well on a fixed budget | Protein need per person, the cheapest complete-protein dishes, a weekly menu, a money check and a shopping list |
 | Student / living alone | Eat well on ৳300–700 a week, often in a mess | The same Advisor with a "just me" path and small-budget amounts |
-| Nutritionist | Fast, accurate plans for clients, adjusted for weight and conditions | Client planner with exact needs, condition rules and printable plans |
+| Nutritionist | Fast, accurate plans for clients, adjusted for weight and conditions | A desk where the client's chart arrives ready to check: which food fills which need, change it, approve it. Recipes reach the client after approval |
 | Canteen / school | Cheaper menus at scale, proof of impact for donors | Head-count planner, purchase order, cost per person, impact vs. chicken |
 | Food maker | Affordable, complete, tasty plant-protein products | Formulation lab: LP/Pareto recipe design, taste chemistry, scale-up economics, AI R&D copilot |
 
 ## 4. The three first features
-1. **Protein Advisor.** Four questions, one per screen: who eats, budget and meals, TCB or shop prices, allergies and eggs/fish. The answer is receipt-style: daily need, the cheapest complete-protein dish, a budget check, then next steps.
+1. **Protein Advisor.** Four questions, one per screen: who eats, budget and meals, TCB or shop prices, allergies and how often to eat fish, egg and chicken. The answer is receipt-style: daily need, the week the money buys, the cheapest complete-protein dish, then next steps.
 2. **Affordable food combinations with transparent nutrition.** Eight familiar dishes per 20 g protein, each showing cost, FAO protein quality (alone vs. together), the smallest add-on to make it complete, a full nutrition label, the source of each number, and the chicken price for comparison.
-3. **Weekly meal plan and shopping list.** A dish for each day within budget, what each person gets, how to cook it, and a shopping list you can print, read aloud, share or adjust to local prices.
+3. **Weekly meal plan and shopping list.** A dish for every meal within budget, any of which can be changed, what each person gets, how to cook it, and a shopping list you can print, read aloud, share or adjust to local prices.
+
+**Vision-to-Market loop.** Paste a photo of your pantry, plate or a menu on the Ask page. AI names the foods, the app's own food table turns them into a report against your needs, and the missing foods go on the shopping list.
 
 ## 5. Experience principles
 The design follows apps that already work for millions of Bangladeshis: the bKash home grid and confirmation screens, and the NBR e-Return step-by-step wizard.

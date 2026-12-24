@@ -8,7 +8,7 @@
 |---|---|---|---|
 | **B2C** | Affordable nutrition for families (and students) | **50–100 households**, plus students in halls, messes and hostels | Protein Advisor, food combos, weekly menu, shopping list |
 | **B2B** | Factory canteens and food manufacturers | **1–2 institutional pilots** | Canteen & school planner (menus, purchase orders, impact figures); formulation lab for food makers |
-| **B2B2C** | Nutritionists and healthcare partners | **5–10 professional partners** | Client planner (exact needs by weight and condition); review of the science |
+| **B2B2C** | Nutritionists and healthcare partners | **5–10 professional partners** | Nutritionist's desk (check and approve a client's chart); review of the science |
 
 Mix households across income levels and areas: at least one low-income urban area, one peri-urban area and families with young children or a pregnant woman. Students are a separate group because they shop and cook differently (small budgets, shared kitchens).
 
@@ -69,7 +69,7 @@ Then open `/api/health`: `pilot.data_survives_deploys` and `pilot.signups_readab
 
 ### Client lists are private
 
-Each nutritionist starts a list in the app and gets a key. Only that key opens the list, on any device. The server stores a hash of the key, so a lost key cannot be recovered: ask nutritionists to write it down.
+Each nutritionist starts a list in the app and gets a key. Only that key opens the list, on any device. The server stores a hash of the key, so a lost key cannot be recovered: ask nutritionists to write it down. The desk also shows a six-character code to give to clients. It only lets a family send in its menu, after agreeing to share it; it cannot open the list.
 
 ## 5. Nutritionist review checklist
 
@@ -84,7 +84,7 @@ Ask each partner to check these against their practice, and log any disagreement
 ## 6. Consent and privacy
 
 * Sign-up needs explicit consent: the person agrees the team may contact them about the pilot, and that their details are not shared or shown publicly.
-* Collect only what is listed above, with no health records. The client planner stores a name, notes and a condition chosen by the nutritionist. Partners should use initials, not full names.
+* Collect only what is listed above, with no health records. The nutritionist's desk stores a name, notes, a condition chosen by the nutritionist, and the menu a family agreed to send. Partners should use initials, not full names.
 * Delete contact details within 3 months of the pilot ending, unless the person agrees to stay in touch.
 
 ## 7. After the pilot
